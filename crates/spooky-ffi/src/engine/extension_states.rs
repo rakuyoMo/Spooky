@@ -1,4 +1,4 @@
-//! 储藏、引用日志、子模块与工作树无头状态机的 UniFFI 对象与纯函数导出层。
+//! 储藏、引用日志、子模块、工作树与嵌套仓库无头状态机的 UniFFI 对象与纯函数导出层。
 
 #![allow(clippy::result_large_err)]
 
@@ -6,8 +6,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use spooky_core::engine::extension_states::{
-    REFLOG_PAGE_SIZE, ReflogStateEngine, StashSelectionId, StashStateEngine, SubmoduleStateEngine,
-    WorktreeStateEngine, stash_selection_after_refresh, worktrees_others_of,
+    NestedRepositoryStateEngine, REFLOG_PAGE_SIZE, ReflogStateEngine, StashSelectionId,
+    StashStateEngine, SubmoduleStateEngine, WorktreeStateEngine, stash_selection_after_refresh,
+    worktrees_others_of,
 };
 use spooky_core::engine::ports::PersistencePort;
 use spooky_core::references::worktrees::Worktree;
@@ -16,12 +17,15 @@ use spooky_core::stash::StashEntry;
 use crate::git::FfiGitRunner;
 use crate::history::{FfiHistoryError, FfiReflogPage, run_history_task, to_usize};
 use crate::references::{FfiReferenceError, FfiWorktree, run_reference_task};
+use crate::repository::FfiNestedRepository;
 use crate::runtime::FfiCancelToken;
 use crate::stash::{FfiStashEntry, FfiStashError, FfiStashFileChange};
 use crate::submodules::{FfiSubmodule, FfiSubmoduleRevision, FfiSubmoduleSummary};
 
 use super::extension_state_models::{
-    FfiPreparedReflogPage, FfiPreparedStashChanges, FfiPreparedStashDiff, FfiPreparedStashRefresh,
+    FfiNestedRepositoryRefreshOutcome, FfiNestedRepositoryRefreshTicket,
+    FfiNestedRepositoryStateSnapshot, FfiPreparedNestedRepositoryRefresh, FfiPreparedReflogPage,
+    FfiPreparedStashChanges, FfiPreparedStashDiff, FfiPreparedStashRefresh,
     FfiPreparedSubmoduleRefresh, FfiPreparedWorktreeRefresh, FfiReflogPageOutcome,
     FfiReflogPageTicket, FfiReflogSelectionResult, FfiReflogStateSnapshot, FfiStashChangesOutcome,
     FfiStashChangesTicket, FfiStashDiffOutcome, FfiStashDiffTicket, FfiStashExpandAllOutcome,
@@ -884,6 +888,136 @@ impl FfiWorktreeStateEngine {
     }
 
     /// 关闭仓库时清除全部工作树状态。
+    pub fn close(&self) {
+        self.inner.close();
+    }
+}
+
+/// 嵌套仓库清单无头状态机的 UniFFI 对象。
+#[derive(uniffi::Object)]
+pub struct FfiNestedRepositoryStateEngine {
+    /// 底层核心嵌套仓库状态机。
+    inner: Arc<NestedRepositoryStateEngine>,
+}
+
+impl FfiNestedRepositoryStateEngine {
+    /// 从已有的 Rust 嵌套仓库状态机构造 FFI 对象。
+    pub(crate) fn from_core(inner: Arc<NestedRepositoryStateEngine>) -> Arc<Self> {
+        Arc::new(Self { inner })
+    }
+}
+
+#[uniffi::export]
+impl FfiNestedRepositoryStateEngine {
+    /// 创建独立的嵌套仓库无头状态机。
+    #[uniffi::constructor]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            inner: Arc::new(NestedRepositoryStateEngine::new()),
+        })
+    }
+
+    /// 检查给定代次是否仍与当前代次一致。
+    pub fn is_generation_current(&self, generation: u64) -> bool {
+        self.inner.is_generation_current(generation)
+    }
+
+    /// 返回当前全部嵌套仓库列表。
+    pub fn items(&self) -> Vec<FfiNestedRepository> {
+        self.inner.items().into_iter().map(Into::into).collect()
+    }
+
+    /// 返回当前详情里选中的嵌套仓库。
+    pub fn selected(&self) -> Option<FfiNestedRepository> {
+        self.inner.selected().map(Into::into)
+    }
+
+    /// 更新当前选中的嵌套仓库相对路径。
+    pub fn set_selected_path(&self, path: Option<String>) -> bool {
+        self.inner.set_selected_path(path)
+    }
+
+    /// 返回嵌套仓库状态只读快照。
+    pub fn snapshot(&self) -> FfiNestedRepositoryStateSnapshot {
+        self.inner.snapshot().into()
+    }
+
+    /// 发起一次嵌套仓库清单刷新（具备单飞守卫）。
+    pub fn begin_refresh(&self) -> Option<Arc<FfiNestedRepositoryRefreshTicket>> {
+        self.inner
+            .begin_refresh()
+            .map(|inner| Arc::new(FfiNestedRepositoryRefreshTicket { inner }))
+    }
+
+    /// 在 Tokio 后台读取嵌套仓库清单，不持锁修改状态机。
+    pub async fn prepare_refresh_read(
+        &self,
+        runner: Arc<FfiGitRunner>,
+        ticket: Arc<FfiNestedRepositoryRefreshTicket>,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<Arc<FfiPreparedNestedRepositoryRefresh>, FfiHistoryError> {
+        let engine = Arc::clone(&self.inner);
+        let core_ticket = ticket.inner.clone();
+        let cancel = cancel_token.inner();
+
+        run_history_task(runner.inner().clone(), move |core_runner| async move {
+            engine
+                .prepare_refresh_read(&core_runner, &core_ticket, &cancel)
+                .await
+                .map(|inner| Arc::new(FfiPreparedNestedRepositoryRefresh { inner }))
+                .map_err(Into::into)
+        })
+        .await
+    }
+
+    /// 在主线程同步提交嵌套仓库清单刷新结果。
+    pub fn commit_refresh_read(
+        &self,
+        ticket: Arc<FfiNestedRepositoryRefreshTicket>,
+        prepared: Arc<FfiPreparedNestedRepositoryRefresh>,
+        cancelled: bool,
+    ) -> FfiNestedRepositoryRefreshOutcome {
+        self.inner
+            .commit_refresh_read(&ticket.inner, &prepared.inner, cancelled)
+            .into()
+    }
+
+    /// 在主线程同步处理嵌套仓库刷新失败或取消。
+    pub fn fail_refresh_read(
+        &self,
+        ticket: Arc<FfiNestedRepositoryRefreshTicket>,
+        cancelled: bool,
+    ) -> bool {
+        self.inner.fail_refresh_read(&ticket.inner, cancelled)
+    }
+
+    /// 异步执行嵌套仓库清单读取。
+    pub async fn execute_refresh(
+        &self,
+        runner: Arc<FfiGitRunner>,
+        ticket: Arc<FfiNestedRepositoryRefreshTicket>,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<FfiNestedRepositoryRefreshOutcome, FfiHistoryError> {
+        let engine = Arc::clone(&self.inner);
+        let core_ticket = ticket.inner.clone();
+        let cancel = cancel_token.inner();
+
+        run_history_task(runner.inner().clone(), move |core_runner| async move {
+            engine
+                .execute_refresh(&core_runner, &core_ticket, &cancel)
+                .await
+                .map(Into::into)
+                .map_err(Into::into)
+        })
+        .await
+    }
+
+    /// 写入前取消在途读取并递增代次。
+    pub fn suspend(&self) {
+        self.inner.suspend();
+    }
+
+    /// 关闭仓库时清除全部嵌套仓库状态。
     pub fn close(&self) {
         self.inner.close();
     }

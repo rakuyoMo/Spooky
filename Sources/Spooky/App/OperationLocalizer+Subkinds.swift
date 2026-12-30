@@ -294,6 +294,7 @@ extension OperationLocalizer {
         case .stashes: AppLocalization.text("activity.read.stashes")
         case .submodules: AppLocalization.text("activity.read.submodules")
         case .worktrees: AppLocalization.text("activity.read.worktrees")
+        case .nestedRepositories: AppLocalization.text("activity.read.nestedRepositories")
         case .stagedDiff: AppLocalization.text("activity.read.stagedDiff")
         case .unstagedDiff: AppLocalization.text("activity.read.unstagedDiff")
         case .blob: AppLocalization.text("activity.read.blob")

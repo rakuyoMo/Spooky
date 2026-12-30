@@ -26,7 +26,8 @@ use crate::working_copy::{
 use super::FfiEngineRepositoryLocation;
 use super::branches_review::FfiBranchesReviewStateEngine;
 use super::extension_states::{
-    FfiReflogStateEngine, FfiStashStateEngine, FfiSubmoduleStateEngine, FfiWorktreeStateEngine,
+    FfiNestedRepositoryStateEngine, FfiReflogStateEngine, FfiStashStateEngine,
+    FfiSubmoduleStateEngine, FfiWorktreeStateEngine,
 };
 use super::file_views_states::{FfiFileContentStateEngine, FfiFileHistoryStateEngine};
 use super::history_state_engine::FfiHistoryStateEngine;
@@ -217,6 +218,15 @@ pub enum FfiRepositoryEngineEvent {
         count: u64,
     },
 
+    /// 嵌套仓库清单状态已更新。
+    NestedRepositoriesUpdated {
+        /// 嵌套仓库状态修订号。
+        revision: u64,
+
+        /// 当前嵌套仓库条数。
+        count: u64,
+    },
+
     /// 分支整理状态、批量比较或搜索范围已更新。
     BranchesReviewUpdated {
         /// 分支整理状态修订号。
@@ -379,6 +389,13 @@ impl From<RepositoryEngineEvent> for FfiRepositoryEngineEvent {
                 revision,
                 count: count as u64,
             },
+
+            RepositoryEngineEvent::NestedRepositoriesUpdated { revision, count } => {
+                Self::NestedRepositoriesUpdated {
+                    revision,
+                    count: count as u64,
+                }
+            }
 
             RepositoryEngineEvent::BranchesReviewUpdated {
                 revision,
@@ -1655,6 +1672,11 @@ impl FfiRepositoryEngineHandle {
     /// 返回当前窗口绑定的工作树清单无头状态机句柄。
     pub fn worktrees(&self) -> Arc<FfiWorktreeStateEngine> {
         FfiWorktreeStateEngine::from_core(Arc::clone(&self.inner.worktrees))
+    }
+
+    /// 返回当前窗口绑定的嵌套仓库清单无头状态机句柄。
+    pub fn nested_repositories(&self) -> Arc<FfiNestedRepositoryStateEngine> {
+        FfiNestedRepositoryStateEngine::from_core(Arc::clone(&self.inner.nested_repositories))
     }
 
     /// 返回当前窗口绑定的分支整理无头状态机句柄。

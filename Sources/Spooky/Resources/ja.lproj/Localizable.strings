@@ -555,6 +555,7 @@
 "activity.read.stashes" = "スタッシュを再読み込み";
 "activity.read.submodules" = "サブモジュールを再読み込み";
 "activity.read.worktrees" = "ワークツリーを再読み込み";
+"activity.read.nestedRepositories" = "ネストされたリポジトリを再読み込み";
 "activity.read.commits" = "コミットを読み込む";
 "activity.read.commitCount" = "コミット数を読み込む";
 "activity.read.unstagedDiff" = "作業ツリーとインデックスの Diff を読み込む";
@@ -2614,6 +2615,22 @@
 "worktree.warning" = "ワークツリーの警告";
 
 "worktree.branchInUse" = "「%@」はすでにワークツリーでチェックアウトされています。作成するには「HEAD を分離」か「強制」を選んでください。";
+
+"nestedRepository.field.branch" = "ブランチ";
+"nestedRepository.field.name" = "名前";
+"nestedRepository.field.path" = "パス";
+"nestedRepository.field.revision" = "現在のリビジョン";
+"nestedRepository.group" = "ネストされたリポジトリ";
+"nestedRepository.missing" = "ネストされたリポジトリが見つかりません";
+"nestedRepository.missing.message" = "ネストされたリポジトリ「%@」はもうありません。";
+"nestedRepository.open.current" = "ネストされたリポジトリを開く";
+"nestedRepository.open.newTab" = "ネストされたリポジトリを新規タブで開く";
+"nestedRepository.open.newWindow" = "ネストされたリポジトリを新規ウインドウで開く";
+"nestedRepository.page.general" = "一般";
+"nestedRepository.reveal" = "ネストされたリポジトリを Finder に表示";
+"nestedRepository.subtitle" = "ネストされたリポジトリ（%@）";
+"nestedRepository.tooltip" = "ネストされたリポジトリ「%@」";
+"nestedRepository.tooltip.path" = "パス：「%@」";
 
 "lfs.menu" = "LFS";
 "lfs.menu.update" = "更新";

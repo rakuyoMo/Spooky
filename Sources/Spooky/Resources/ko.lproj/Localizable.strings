@@ -555,6 +555,7 @@
 "activity.read.stashes" = "스태시 새로 고침";
 "activity.read.submodules" = "하위 모듈 새로 고침";
 "activity.read.worktrees" = "작업 트리 목록 새로 고침";
+"activity.read.nestedRepositories" = "중첩 저장소 목록 새로 고침";
 "activity.read.commits" = "커밋 불러오기";
 "activity.read.commitCount" = "커밋 수 불러오기";
 "activity.read.unstagedDiff" = "작업 트리와 인덱스의 Diff 불러오기";
@@ -2614,6 +2615,22 @@
 "worktree.warning" = "작업 트리 경고";
 
 "worktree.branchInUse" = "“%@”은(는) 이미 작업 트리에 체크아웃되어 있습니다. 만들려면 “HEAD 분리”나 “강제”를 선택하세요.";
+
+"nestedRepository.field.branch" = "브랜치";
+"nestedRepository.field.name" = "이름";
+"nestedRepository.field.path" = "경로";
+"nestedRepository.field.revision" = "현재 리비전";
+"nestedRepository.group" = "중첩 저장소";
+"nestedRepository.missing" = "중첩 저장소를 찾을 수 없음";
+"nestedRepository.missing.message" = "중첩 저장소 “%@”이(가) 더 이상 없습니다.";
+"nestedRepository.open.current" = "중첩 저장소 열기";
+"nestedRepository.open.newTab" = "새 탭에서 중첩 저장소 열기";
+"nestedRepository.open.newWindow" = "새 윈도우에서 중첩 저장소 열기";
+"nestedRepository.page.general" = "일반";
+"nestedRepository.reveal" = "Finder에서 중첩 저장소 보기";
+"nestedRepository.subtitle" = "중첩 저장소 (%@)";
+"nestedRepository.tooltip" = "중첩 저장소 “%@”";
+"nestedRepository.tooltip.path" = "경로: “%@”";
 
 "lfs.menu" = "LFS";
 "lfs.menu.update" = "업데이트";

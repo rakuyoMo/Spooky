@@ -185,7 +185,7 @@ extension RepositorySession {
 
     /// 刷新成功后按需重读其余视图数据：状态变化或完整刷新时重读身份、提交配置、引用、储藏与补充清单，所选文件内容变化时另外重读 Diff。
     ///
-    /// - Parameter records: 重读的引用、历史、储藏、子模块、工作树与 Diff 是否记进 Activity，与引起它的刷新相同。
+    /// - Parameter records: 重读的引用、历史、储藏、子模块、工作树、嵌套仓库与 Diff 是否记进 Activity，与引起它的刷新相同。
     func loadDetails(
         of status: WorkingCopyStatus,
         in repository: RepositoryLocation,
@@ -208,6 +208,10 @@ extension RepositorySession {
             stashes.refresh(runner: makeRunner(repository), records: records)
             submodules.refresh(runner: makeRunner(repository), records: records)
             worktrees.refresh(runner: makeRunner(repository), records: records)
+            nestedRepositories.refresh(
+                runner: makeRunner(repository).allowingInteraction(false),
+                records: records
+            )
             loadWorkingTreeFiles()
         }
 

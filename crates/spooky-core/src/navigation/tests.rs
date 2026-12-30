@@ -218,6 +218,12 @@ fn view_reference_round_trips_all_13_destinations_and_preserves_nfd_and_plus() {
         },
         ViewReference::Repository {
             location: local.clone(),
+            destination: NavRepositoryDestination::NestedRepository {
+                path: "packages/tool".to_owned(),
+            },
+        },
+        ViewReference::Repository {
+            location: local.clone(),
             destination: NavRepositoryDestination::FileHistory {
                 path: special_path.to_owned(),
             },
@@ -346,6 +352,8 @@ fn view_reference_parse_returns_structured_errors() {
         "repository?location=/tmp/app&view=remote&remote=",
         "repository?location=/tmp/app&view=submodule",
         "repository?location=/tmp/app&view=worktree",
+        "repository?location=/tmp/app&view=nestedRepository",
+        "repository?location=/tmp/app&view=nestedRepository&path=",
         "repository?location=/tmp/app&view=fileHistory",
         "repository?location=/tmp/app&view=file",
     ];
@@ -874,4 +882,114 @@ fn nav_location_and_worktree_destination_apply_windows_path_equivalence() {
         destination: wt_forward,
     });
     assert_eq!(history.entries().len(), 1);
+}
+
+#[test]
+fn nested_repository_destination_round_trips_spooky_url_and_hashes_distinctly() {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    let hash_of = |destination: &NavRepositoryDestination| {
+        let mut hasher = DefaultHasher::new();
+        destination.hash(&mut hasher);
+        hasher.finish()
+    };
+
+    // 验证 `ViewReference` 对含空格、Unicode、特殊字符的嵌套仓库路径无损往返。
+    let special_nested = "packages/dir space/中文 & a+b";
+    let local_ref = ViewReference::Repository {
+        location: NavRepositoryLocation::Local {
+            path: "/tmp/app".to_owned(),
+        },
+        destination: NavRepositoryDestination::NestedRepository {
+            path: special_nested.to_owned(),
+        },
+    };
+    let encoded_ref = local_ref.encode();
+    assert!(encoded_ref.contains("&view=nestedRepository&path="));
+    assert_eq!(ViewReference::parse(&encoded_ref), Ok(local_ref));
+
+    // 验证 `from_parameters` 与 `parameters` 往返一致。
+    let destination = NavRepositoryDestination::NestedRepository {
+        path: "packages/tool".to_owned(),
+    };
+    let param_pairs: Vec<(String, Vec<String>)> = destination
+        .parameters()
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), vec![value]))
+        .collect();
+    assert_eq!(
+        NavRepositoryDestination::from_parameters(&param_pairs),
+        Some(destination.clone())
+    );
+
+    // 验证 `spooky://open` 解析本机与远端 `<host>:<path>` 嵌套仓库目标及百分号编码特殊字符。
+    let local_url = SpookyUrl::parse(
+        "spooky://open?repository=/tmp/app&view=nestedRepository&path=packages%2Fdir%20space%2F%E4%B8%AD%E6%96%87%20%26%20a%2Bb",
+    )
+    .expect("parse local nestedRepository spooky url");
+    assert_eq!(
+        local_url,
+        SpookyUrl::Open {
+            location: NavRepositoryLocation::Local {
+                path: "/tmp/app".to_owned(),
+            },
+            destination: Some(NavRepositoryDestination::NestedRepository {
+                path: special_nested.to_owned(),
+            }),
+        }
+    );
+    assert_eq!(SpookyUrl::parse(&local_url.encode()), Ok(local_url));
+
+    let remote_url = SpookyUrl::parse(
+        "spooky://open?repository=dev:/srv/app&view=nestedRepository&path=sub/repo",
+    )
+    .expect("parse remote nestedRepository spooky url");
+    assert_eq!(
+        remote_url,
+        SpookyUrl::Open {
+            location: NavRepositoryLocation::Remote {
+                host: "dev".to_owned(),
+                path: "/srv/app".to_owned(),
+            },
+            destination: Some(NavRepositoryDestination::NestedRepository {
+                path: "sub/repo".to_owned(),
+            }),
+        }
+    );
+    assert_eq!(SpookyUrl::parse(&remote_url.encode()), Ok(remote_url));
+
+    // 缺少 `path` 参数时必须返回 `InvalidDestination`。
+    assert_eq!(
+        SpookyUrl::parse("spooky://open?repository=/tmp/app&view=nestedRepository"),
+        Err(SpookyUrlError::InvalidDestination)
+    );
+    assert_eq!(
+        SpookyUrl::parse("spooky://open?repository=/tmp/app&view=nestedRepository&path="),
+        Err(SpookyUrlError::InvalidDestination)
+    );
+
+    // `PartialEq`、`Hash` 与 `matches_canonical`：区分相同路径的 `Submodule` 与 `NestedRepository`，并支持 NFC 等价。
+    let nested_a = NavRepositoryDestination::NestedRepository {
+        path: "packages/tool".to_owned(),
+    };
+    let nested_b = NavRepositoryDestination::NestedRepository {
+        path: "packages/tool".to_owned(),
+    };
+    let submodule_same_path = NavRepositoryDestination::Submodule {
+        path: "packages/tool".to_owned(),
+    };
+
+    assert_eq!(nested_a, nested_b);
+    assert_eq!(hash_of(&nested_a), hash_of(&nested_b));
+    assert_ne!(nested_a, submodule_same_path);
+    assert_ne!(hash_of(&nested_a), hash_of(&submodule_same_path));
+
+    let nested_nfc = NavRepositoryDestination::NestedRepository {
+        path: "dir/\u{00e9}".to_owned(),
+    };
+    let nested_nfd = NavRepositoryDestination::NestedRepository {
+        path: "dir/e\u{0301}".to_owned(),
+    };
+    assert!(nested_nfc.matches_canonical(&nested_nfd));
 }

@@ -1,20 +1,22 @@
-//! 扩展视图无头状态机（储藏、引用日志、子模块与工作树）的 UniFFI 传输模型与票据对象。
+//! 扩展视图无头状态机（储藏、引用日志、子模块、工作树与嵌套仓库）的 UniFFI 传输模型与票据对象。
 
 #![allow(clippy::result_large_err)]
 
 use std::collections::HashMap;
 
 use spooky_core::engine::extension_states::{
-    PreparedReflogPage, PreparedStashChanges, PreparedStashDiff, PreparedStashRefresh,
-    PreparedSubmoduleRefresh, PreparedWorktreeRefresh, ReflogPageOutcome, ReflogPageTicket,
-    ReflogStateSnapshot, StashChangesOutcome, StashChangesTicket, StashDiffOutcome,
-    StashDiffTicket, StashRefreshOutcome, StashRefreshTicket, StashSelectionId, StashStateSnapshot,
-    SubmoduleRefreshOutcome, SubmoduleRefreshTicket, SubmoduleStateSnapshot,
+    NestedRepositoryRefreshOutcome, NestedRepositoryRefreshTicket, NestedRepositoryStateSnapshot,
+    PreparedNestedRepositoryRefresh, PreparedReflogPage, PreparedStashChanges, PreparedStashDiff,
+    PreparedStashRefresh, PreparedSubmoduleRefresh, PreparedWorktreeRefresh, ReflogPageOutcome,
+    ReflogPageTicket, ReflogStateSnapshot, StashChangesOutcome, StashChangesTicket,
+    StashDiffOutcome, StashDiffTicket, StashRefreshOutcome, StashRefreshTicket, StashSelectionId,
+    StashStateSnapshot, SubmoduleRefreshOutcome, SubmoduleRefreshTicket, SubmoduleStateSnapshot,
     WorktreeRefreshOutcome, WorktreeRefreshTicket, WorktreeStateSnapshot,
 };
 
 use crate::history::{FfiCommitDiff, FfiHistoryError, FfiReflogPage};
 use crate::references::FfiWorktree;
+use crate::repository::FfiNestedRepository;
 use crate::rewrite::FfiHistoryCommit;
 use crate::stash::{FfiStashEntry, FfiStashFileChange};
 use crate::submodules::{FfiSubmodule, FfiSubmoduleRevision, FfiSubmoduleSummary};
@@ -658,4 +660,81 @@ impl FfiPreparedSubmoduleRefresh {
 pub struct FfiPreparedWorktreeRefresh {
     /// 底层核心工作树准备结果。
     pub(super) inner: PreparedWorktreeRefresh,
+}
+
+/// 嵌套仓库清单刷新票据的 UniFFI 不透明句柄。
+#[derive(uniffi::Object)]
+pub struct FfiNestedRepositoryRefreshTicket {
+    /// 底层核心刷新票据。
+    pub(crate) inner: NestedRepositoryRefreshTicket,
+}
+
+#[uniffi::export]
+impl FfiNestedRepositoryRefreshTicket {
+    /// 返回发起请求时的引擎代次。
+    pub fn generation(&self) -> u64 {
+        self.inner.generation
+    }
+
+    /// 主动触发取消令牌。
+    pub fn cancel(&self) {
+        self.inner.cancel.cancel();
+    }
+}
+
+/// 嵌套仓库清单刷新结果的 FFI 表示。
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiNestedRepositoryRefreshOutcome {
+    /// 结果是否被当前代次采纳。
+    pub applied: bool,
+
+    /// 按相对路径自然升序排列的最新嵌套仓库列表。
+    pub items: Vec<FfiNestedRepository>,
+}
+
+impl From<NestedRepositoryRefreshOutcome> for FfiNestedRepositoryRefreshOutcome {
+    fn from(value: NestedRepositoryRefreshOutcome) -> Self {
+        Self {
+            applied: value.applied,
+            items: value.items.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// 嵌套仓库状态只读快照的 FFI 表示。
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiNestedRepositoryStateSnapshot {
+    /// 第一次清单读取是否已完成。
+    pub is_loaded: bool,
+
+    /// 详情中选中的嵌套仓库相对路径。
+    pub selected_path: Option<String>,
+
+    /// 当前嵌套仓库条数。
+    pub item_count: u64,
+
+    /// 引擎总代次。
+    pub generation: u64,
+
+    /// 单调递增的状态修订号。
+    pub revision: u64,
+}
+
+impl From<NestedRepositoryStateSnapshot> for FfiNestedRepositoryStateSnapshot {
+    fn from(value: NestedRepositoryStateSnapshot) -> Self {
+        Self {
+            is_loaded: value.is_loaded,
+            selected_path: value.selected_path,
+            item_count: value.item_count as u64,
+            generation: value.generation,
+            revision: value.revision,
+        }
+    }
+}
+
+/// 在 Tokio 读取完成的嵌套仓库清单准备句柄（不透明 UniFFI 对象）。
+#[derive(uniffi::Object)]
+pub struct FfiPreparedNestedRepositoryRefresh {
+    /// 底层核心嵌套仓库准备结果。
+    pub(super) inner: PreparedNestedRepositoryRefresh,
 }

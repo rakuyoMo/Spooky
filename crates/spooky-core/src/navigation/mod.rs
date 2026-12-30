@@ -283,6 +283,12 @@ pub enum NavRepositoryDestination {
         path: String,
     },
 
+    /// 单个嵌套 Git 仓库的只读详情。
+    NestedRepository {
+        /// 嵌套仓库相对于当前仓库工作区根目录的 POSIX 路径。
+        path: String,
+    },
+
     /// 单个文件的提交历史。
     FileHistory {
         /// 文件相对路径。
@@ -339,6 +345,13 @@ impl NavRepositoryDestination {
 
             Self::Worktree { path } => {
                 vec![("view", "worktree".to_owned()), ("path", path.clone())]
+            }
+
+            Self::NestedRepository { path } => {
+                vec![
+                    ("view", "nestedRepository".to_owned()),
+                    ("path", path.clone()),
+                ]
             }
 
             Self::FileHistory { path } => {
@@ -412,6 +425,10 @@ impl NavRepositoryDestination {
                 path: pair_first_non_empty(pairs, "path")?.to_owned(),
             }),
 
+            "nestedRepository" => Some(Self::NestedRepository {
+                path: pair_first_non_empty(pairs, "path")?.to_owned(),
+            }),
+
             "fileHistory" => Some(Self::FileHistory {
                 path: pair_first_non_empty(pairs, "path")?.to_owned(),
             }),
@@ -476,6 +493,11 @@ impl NavRepositoryDestination {
 
             Self::Worktree { path } => {
                 out.push_str("&view=worktree");
+                push_query_param(out, "path", path);
+            }
+
+            Self::NestedRepository { path } => {
+                out.push_str("&view=nestedRepository");
                 push_query_param(out, "path", path);
             }
 
@@ -549,6 +571,10 @@ impl NavRepositoryDestination {
                 path: first_non_empty(parameters, "path")?.to_owned(),
             }),
 
+            "nestedRepository" => Some(Self::NestedRepository {
+                path: first_non_empty(parameters, "path")?.to_owned(),
+            }),
+
             "fileHistory" => Some(Self::FileHistory {
                 path: first_non_empty(parameters, "path")?.to_owned(),
             }),
@@ -595,6 +621,7 @@ impl NavRepositoryDestination {
             | (Self::Remote(left), Self::Remote(right)) => canonical_unicode_eq(left, right),
 
             (Self::Submodule { path: left }, Self::Submodule { path: right })
+            | (Self::NestedRepository { path: left }, Self::NestedRepository { path: right })
             | (Self::FileHistory { path: left }, Self::FileHistory { path: right }) => {
                 canonical_unicode_eq(left, right)
             }
@@ -653,6 +680,7 @@ impl PartialEq for NavRepositoryDestination {
             | (Self::Remote(left), Self::Remote(right)) => left == right,
 
             (Self::Submodule { path: left }, Self::Submodule { path: right })
+            | (Self::NestedRepository { path: left }, Self::NestedRepository { path: right })
             | (Self::FileHistory { path: left }, Self::FileHistory { path: right }) => {
                 left == right
             }
@@ -735,6 +763,11 @@ impl Hash for NavRepositoryDestination {
                 path.hash(state);
                 revision.hash(state);
                 mode.hash(state);
+            }
+
+            Self::NestedRepository { path } => {
+                13u8.hash(state);
+                path.hash(state);
             }
         }
     }
@@ -1588,7 +1621,7 @@ fn has_unencoded_whitespace_or_control(input: &str) -> bool {
         .any(|ch| ch.is_whitespace() || (ch as u32) < 32 || (ch as u32) == 127)
 }
 
-/// 判断 `view` 参数值是否属于已知的 13 个仓库主视图名称之一。
+/// 判断 `view` 参数值是否属于已知的 14 个仓库主视图名称之一。
 fn is_known_view_name(view: &str) -> bool {
     matches!(
         view,
@@ -1603,6 +1636,7 @@ fn is_known_view_name(view: &str) -> bool {
             | "remote"
             | "submodule"
             | "worktree"
+            | "nestedRepository"
             | "fileHistory"
             | "file"
     )

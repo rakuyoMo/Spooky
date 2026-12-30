@@ -1415,6 +1415,9 @@ pub enum FfiReadOperationKind {
     /// 读取工作树清单。
     Worktrees,
 
+    /// 读取嵌套仓库清单。
+    NestedRepositories,
+
     /// 读取暂存侧 Diff。
     StagedDiff,
 
@@ -1443,6 +1446,7 @@ impl From<ReadOperationKind> for FfiReadOperationKind {
             ReadOperationKind::Stashes => Self::Stashes,
             ReadOperationKind::Submodules => Self::Submodules,
             ReadOperationKind::Worktrees => Self::Worktrees,
+            ReadOperationKind::NestedRepositories => Self::NestedRepositories,
             ReadOperationKind::StagedDiff => Self::StagedDiff,
             ReadOperationKind::UnstagedDiff => Self::UnstagedDiff,
             ReadOperationKind::Blob => Self::Blob,
@@ -1464,6 +1468,7 @@ impl From<FfiReadOperationKind> for ReadOperationKind {
             FfiReadOperationKind::Stashes => Self::Stashes,
             FfiReadOperationKind::Submodules => Self::Submodules,
             FfiReadOperationKind::Worktrees => Self::Worktrees,
+            FfiReadOperationKind::NestedRepositories => Self::NestedRepositories,
             FfiReadOperationKind::StagedDiff => Self::StagedDiff,
             FfiReadOperationKind::UnstagedDiff => Self::UnstagedDiff,
             FfiReadOperationKind::Blob => Self::Blob,

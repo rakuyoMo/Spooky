@@ -712,6 +712,9 @@ pub enum ReadOperationKind {
     /// 读取工作树清单。
     Worktrees,
 
+    /// 读取嵌套仓库清单。
+    NestedRepositories,
+
     /// 读取暂存侧 Diff。
     StagedDiff,
 

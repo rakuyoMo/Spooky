@@ -136,6 +136,9 @@ public enum RepositoryDestination: Hashable, Sendable {
     /// 一个工作树的详情，`path` 是它在仓库所在机器上的绝对路径。
     case worktree(path: String)
 
+    /// 一个嵌套仓库的只读详情，`path` 是它在当前仓库里的相对路径。
+    case nestedRepository(path: String)
+
     /// 一个文件的历史。
     case fileHistory(path: String)
 
@@ -177,6 +180,9 @@ public enum RepositoryDestination: Hashable, Sendable {
 
         case .worktree(let path):
             .worktree(path: path)
+
+        case .nestedRepository(let path):
+            .nestedRepository(path: path)
 
         case .fileHistory(let path):
             .fileHistory(path: path)
@@ -221,6 +227,9 @@ public enum RepositoryDestination: Hashable, Sendable {
 
         case .worktree(let path):
             self = .worktree(path: path)
+
+        case .nestedRepository(let path):
+            self = .nestedRepository(path: path)
 
         case .fileHistory(let path):
             self = .fileHistory(path: path)

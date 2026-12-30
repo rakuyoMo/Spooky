@@ -4,7 +4,7 @@ import SwiftUI
 
 // MARK: - RepositorySidebarView
 
-/// Workspace、置顶、分支、归档、标签、远端、子模块与工作树各分组，加上活动区与底栏，共用仓库窗口侧边栏。
+/// Workspace、置顶、分支、归档、标签、远端、子模块、工作树与嵌套仓库各分组，加上活动区与底栏，共用仓库窗口侧边栏。
 struct RepositorySidebarView: View {
     /// 侧边栏的分组；分组标题都可以收起。
     enum SidebarGroup: String, Hashable {
@@ -34,6 +34,9 @@ struct RepositorySidebarView: View {
 
         /// 本窗口仓库之外的工作树。
         case worktrees
+
+        /// 当前仓库工作区内的嵌套仓库，只在存在嵌套仓库时出现。
+        case nestedRepositories
     }
 
     /// 远端行的身份前缀：选中远端时主视图显示它的设置。
@@ -148,7 +151,7 @@ struct RepositorySidebarView: View {
     @Environment(\.sidebarRowSize)
     var rowSize
 
-    /// 分组顺序固定：Workspace、Pinned、Branches、Archived Branches、Tags、Remotes、Submodules、Worktrees。
+    /// 分组顺序固定：Workspace、Pinned、Branches、Archived Branches、Tags、Remotes、Submodules、Worktrees、Nested Repositories。
     var body: some View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
@@ -224,6 +227,7 @@ struct RepositorySidebarView: View {
             svnBranches
             submoduleGroup
             worktreeGroup
+            nestedRepositoryGroup
         }
         .listStyle(.sidebar)
         .environment(\.sidebarRowSize, rowSize.listSize)
@@ -319,6 +323,10 @@ extension RepositorySidebarView {
             return session.worktrees.selectedPath.map { [Self.worktreeRowPrefix + $0] } ?? []
         }
 
+        if session.activeView == .nestedRepository {
+            return session.nestedRepositories.selectedPath.map { [Self.nestedRepositoryRowPrefix + $0] } ?? []
+        }
+
         // 文件原文与 Blame 选中 History 行；文件历史保持历史的选中
         if session.activeView == .fileContent { return ["history"] }
 
@@ -337,7 +345,7 @@ extension RepositorySidebarView {
 
                 let added = value.subtracting(selectedItems)
 
-                // 远端、子模块与工作树的行各自换成设置视图，不参与引用的多选
+                // 远端、子模块、工作树与嵌套仓库的行各自换成详情或设置视图，不参与引用的多选
                 guard !selectSettingsRow(in: added) else { return }
 
                 session.history.showsCommitPage = false
@@ -350,12 +358,17 @@ extension RepositorySidebarView {
                         session.reloadPullRequests()
                     }
                 } else {
-                    // 远端、子模块与工作树的行不是引用，从多选里去掉
+                    // 远端、子模块、工作树与嵌套仓库的行不是引用，从多选结果中过滤排除
                     let references = value
                         .subtracting(Self.workspaceRows.map(\.row) + ["history"])
                         .filter { row in
-                            ![Self.remoteRowPrefix, Self.submoduleRowPrefix, Self.worktreeRowPrefix]
-                                .contains { row.hasPrefix($0) }
+                            ![
+                                Self.remoteRowPrefix,
+                                Self.submoduleRowPrefix,
+                                Self.worktreeRowPrefix,
+                                Self.nestedRepositoryRowPrefix,
+                            ]
+                            .contains { row.hasPrefix($0) }
                         }
 
                     session.activeView = .history
@@ -368,7 +381,7 @@ extension RepositorySidebarView {
         )
     }
 
-    /// 选中远端、子模块或工作树的行：主视图换成远端的设置、子模块的状态与配置或工作树的详情；返回是否已处理。
+    /// 选中远端、子模块、工作树或嵌套仓库的行：主视图换成对应的设置或详情视图；返回是否已处理。
     private func selectSettingsRow(in added: Set<String>) -> Bool {
         if let remote = added.first(where: { $0.hasPrefix(Self.remoteRowPrefix) }) {
             session.showRemote(String(remote.dropFirst(Self.remoteRowPrefix.count)))
@@ -382,6 +395,11 @@ extension RepositorySidebarView {
 
         if let worktree = added.first(where: { $0.hasPrefix(Self.worktreeRowPrefix) }) {
             session.showWorktree(String(worktree.dropFirst(Self.worktreeRowPrefix.count)))
+            return true
+        }
+
+        if let nestedRepository = added.first(where: { $0.hasPrefix(Self.nestedRepositoryRowPrefix) }) {
+            session.showNestedRepository(String(nestedRepository.dropFirst(Self.nestedRepositoryRowPrefix.count)))
             return true
         }
 

@@ -555,6 +555,7 @@
 "activity.read.stashes" = "重新整理儲藏";
 "activity.read.submodules" = "重新整理子模組";
 "activity.read.worktrees" = "重新整理工作樹";
+"activity.read.nestedRepositories" = "重新整理巢狀儲存庫";
 "activity.read.commits" = "載入提交";
 "activity.read.commitCount" = "載入提交數";
 "activity.read.unstagedDiff" = "載入工作區與暫存區的 Diff";
@@ -2614,6 +2615,22 @@
 "worktree.warning" = "工作樹警告";
 
 "worktree.branchInUse" = "「%@」已在某個工作樹中簽出。勾選「分離 HEAD」或「強制」才能建立。";
+
+"nestedRepository.field.branch" = "分支";
+"nestedRepository.field.name" = "名稱";
+"nestedRepository.field.path" = "路徑";
+"nestedRepository.field.revision" = "目前版本";
+"nestedRepository.group" = "巢狀儲存庫";
+"nestedRepository.missing" = "找不到巢狀儲存庫";
+"nestedRepository.missing.message" = "巢狀儲存庫「%@」已不存在。";
+"nestedRepository.open.current" = "開啟巢狀儲存庫";
+"nestedRepository.open.newTab" = "在新標籤頁中開啟巢狀儲存庫";
+"nestedRepository.open.newWindow" = "在新視窗中開啟巢狀儲存庫";
+"nestedRepository.page.general" = "一般";
+"nestedRepository.reveal" = "在 Finder 中顯示巢狀儲存庫";
+"nestedRepository.subtitle" = "巢狀儲存庫（%@）";
+"nestedRepository.tooltip" = "巢狀儲存庫「%@」";
+"nestedRepository.tooltip.path" = "路徑：「%@」";
 
 "lfs.menu" = "LFS";
 "lfs.menu.update" = "更新";

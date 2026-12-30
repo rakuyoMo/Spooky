@@ -1345,6 +1345,7 @@ impl RepositoryEngineHandle {
         self.stashes.suspend();
         self.submodules.suspend();
         self.worktrees.suspend();
+        self.nested_repositories.suspend();
     }
 
     /// 进入写操作执行态并按需挂载整页进度，同时使在途刷新失效。

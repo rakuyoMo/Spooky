@@ -555,6 +555,7 @@
 "activity.read.stashes" = "Stashes neu laden";
 "activity.read.submodules" = "Submodule neu laden";
 "activity.read.worktrees" = "Worktrees neu laden";
+"activity.read.nestedRepositories" = "Verschachtelte Repositories neu laden";
 "activity.read.commits" = "Commits laden";
 "activity.read.commitCount" = "Anzahl der Commits laden";
 "activity.read.unstagedDiff" = "Diff von Arbeitsverzeichnis und Index laden";
@@ -2614,6 +2615,22 @@
 "worktree.warning" = "Worktree-Warnung";
 
 "worktree.branchInUse" = "„%@“ ist bereits in einem Worktree ausgecheckt. Wählen Sie „HEAD loslösen“ oder „Erzwingen“, um den Worktree trotzdem zu erstellen.";
+
+"nestedRepository.field.branch" = "Branch";
+"nestedRepository.field.name" = "Name";
+"nestedRepository.field.path" = "Pfad";
+"nestedRepository.field.revision" = "Aktuelle Revision";
+"nestedRepository.group" = "Verschachtelte Repositories";
+"nestedRepository.missing" = "Verschachteltes Repository nicht gefunden";
+"nestedRepository.missing.message" = "Das verschachtelte Repository „%@“ existiert nicht mehr.";
+"nestedRepository.open.current" = "Verschachteltes Repository öffnen";
+"nestedRepository.open.newTab" = "Verschachteltes Repository in neuem Tab öffnen";
+"nestedRepository.open.newWindow" = "Verschachteltes Repository in neuem Fenster öffnen";
+"nestedRepository.page.general" = "Allgemein";
+"nestedRepository.reveal" = "Verschachteltes Repository im Finder zeigen";
+"nestedRepository.subtitle" = "Verschachteltes Repository (%@)";
+"nestedRepository.tooltip" = "Verschachteltes Repository „%@“";
+"nestedRepository.tooltip.path" = "Pfad: „%@“";
 
 "lfs.menu" = "LFS";
 "lfs.menu.update" = "Aktualisieren";

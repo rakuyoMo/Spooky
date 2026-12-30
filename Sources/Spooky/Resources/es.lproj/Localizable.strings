@@ -555,6 +555,7 @@
 "activity.read.stashes" = "Recargar stashes";
 "activity.read.submodules" = "Recargar submódulos";
 "activity.read.worktrees" = "Recargar worktrees";
+"activity.read.nestedRepositories" = "Recargar repositorios anidados";
 "activity.read.commits" = "Cargar commits";
 "activity.read.commitCount" = "Cargar el número de commits";
 "activity.read.unstagedDiff" = "Cargar el diff del árbol de trabajo y el índice";
@@ -2614,6 +2615,22 @@
 "worktree.warning" = "Advertencia del worktree";
 
 "worktree.branchInUse" = "“%@” ya tiene checkout en un worktree. Elige “Desacoplar HEAD” o “Forzar” para crear el worktree de todos modos.";
+
+"nestedRepository.field.branch" = "Rama";
+"nestedRepository.field.name" = "Nombre";
+"nestedRepository.field.path" = "Ruta";
+"nestedRepository.field.revision" = "Revisión actual";
+"nestedRepository.group" = "Repositorios anidados";
+"nestedRepository.missing" = "Repositorio anidado no encontrado";
+"nestedRepository.missing.message" = "El repositorio anidado “%@” ya no existe.";
+"nestedRepository.open.current" = "Abrir repositorio anidado";
+"nestedRepository.open.newTab" = "Abrir repositorio anidado en una pestaña nueva";
+"nestedRepository.open.newWindow" = "Abrir repositorio anidado en una ventana nueva";
+"nestedRepository.page.general" = "General";
+"nestedRepository.reveal" = "Mostrar repositorio anidado en el Finder";
+"nestedRepository.subtitle" = "Repositorio anidado (%@)";
+"nestedRepository.tooltip" = "Repositorio anidado “%@”";
+"nestedRepository.tooltip.path" = "Ruta: “%@”";
 
 "lfs.menu" = "LFS";
 "lfs.menu.update" = "Actualizar";

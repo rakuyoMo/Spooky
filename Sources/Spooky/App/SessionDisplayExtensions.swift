@@ -71,6 +71,15 @@ extension RepositorySession {
         finderUnavailableIssue(of: worktree).map(PromptLocalizer.revealFinderIssue)
     }
 
+    /// 嵌套仓库不能在 Finder 中显示时的本地化提示文案：沿用仓库目录的不可用原因。
+    func finderUnavailableTip(of nestedRepository: NestedRepository) -> String? {
+        guard repository?.host != nil, location(of: nestedRepository) != nil else {
+            return nil
+        }
+
+        return mounts.unavailableReason
+    }
+
     /// 修复工作树前的目录校验失败提示；可修复时为 nil。
     func repairProblem(of worktree: Worktree, at directory: String) async -> String? {
         await repairIssue(of: worktree, at: directory).map(PromptLocalizer.worktreeRepairIssue)

@@ -38,10 +38,13 @@ public enum RepositoryView: String, CaseIterable, Sendable {
     /// 一个工作树的详情。
     case worktree
 
+    /// 一个嵌套仓库的只读详情。
+    case nestedRepository
+
     /// 工具栏搜索框只作用于提供列表过滤的视图，其余视图中禁用。
     public var supportsSearch: Bool {
         switch self {
-        case .fileContent, .remote, .settings, .submodule, .worktree: false
+        case .fileContent, .remote, .settings, .submodule, .worktree, .nestedRepository: false
         case .workingCopy, .history, .stashes, .fileHistory, .branchesReview, .pullRequests, .reflog: true
         }
     }

@@ -44,6 +44,9 @@ final class RepositorySession {
     /// 工作树清单。
     let worktrees: RepositoryWorktreeState
 
+    /// 嵌套仓库清单。
+    let nestedRepositories: RepositoryNestedRepositoryState
+
     /// 托管服务上的请求列表与所选请求的详情。
     let pullRequests: RepositoryPullRequestState
 
@@ -440,6 +443,7 @@ final class RepositorySession {
         reflog = RepositoryReflogState(core: handle.reflog)
         submodules = RepositorySubmoduleState(core: handle.submodules)
         worktrees = RepositoryWorktreeState(core: handle.worktrees)
+        nestedRepositories = RepositoryNestedRepositoryState(core: handle.nestedRepositories)
         diffSelections = DiffSelectionStore(core: handle.diffSelections)
         staging = handle.staging.phase
         stagingOverrides = handle.staging.overrides
@@ -459,50 +463,7 @@ final class RepositorySession {
         self.activities = activities
         loadsRepositoryDetails = loadStatus == nil
 
-        // 各视图状态与会话共用同一持久化端口和 Activity 列表
-        history.persistence = engine.persistence
-        stashes.persistence = engine.persistence
-        comparison.persistence = engine.persistence
-        branchesReview.comparison.persistence = engine.persistence
-        fileHistory.persistence = engine.persistence
-        reflog.detail.persistence = engine.persistence
-
-        history.activities = activities
-        stashes.activities = activities
-        submodules.activities = activities
-        worktrees.activities = activities
-        fileHistory.activities = activities
-        fileContent.activities = activities
-
-        // Reflog 的详情不读引用，徽标、Refs 行与 HEAD 取本窗口历史的引用快照
-        reflog.detail.referenceSource = history
-
-        // 服务器仓库读完工作树清单后，查找仓库目录与新出现的工作树在这台 Mac 上的挂载
-        worktrees.onLoad = { [weak self] in self?.locateMounts() }
-
-        // 恢复的引用已不存在时，回到安全的 Working Copy 视图。
-        history.onRestoreFailure = { [weak self] in
-            self?.activeView = .workingCopy
-            self?.onViewReset?()
-        }
-
-        // 回到历史时要找的提交排得很靠后时，由窗口询问是否继续加载
-        history.onSlowLookup = { [weak self] in self?.onConfirm?($0) }
-
-        // 历史引用快照变化时同步轻量的引用可用性摘要到无头引擎句柄
-        history.onSnapshotChanged = { [weak self] snapshot in
-            self?.syncReferenceSummary(snapshot)
-        }
-
-        // 将无头乐观暂存状态机变更同步至 `@Observable` 属性
-        handle.staging.onChange = { [weak self] event in
-            guard let self else { return }
-
-            if case .changed(let phase, let overrides) = event {
-                staging = phase
-                stagingOverrides = overrides
-            }
-        }
+        configureChildStates(handle: handle)
     }
 
     isolated deinit {
@@ -657,6 +618,7 @@ extension RepositorySession {
         + reflog.activeTasks
         + submodules.activeTasks
         + worktrees.activeTasks
+        + nestedRepositories.activeTasks
         + branchesReview.activeTasks
         + pullRequests.activeTasks
         close()
@@ -810,6 +772,7 @@ extension RepositorySession {
         stashes.suspend()
         submodules.suspend()
         worktrees.suspend()
+        nestedRepositories.suspend()
 
         engineHandle.suspendReadsForWriting()
         isRefreshing = false
@@ -1012,5 +975,54 @@ extension RepositorySession {
     func resetRecoveryMirror() {
         recovery = nil
         interruptedWrite = nil
+    }
+
+    /// 绑定各子视图状态共享的持久化端口、Activity 列表与无头状态机回调。
+    private func configureChildStates(handle: RepositoryEngineHandle) {
+        // 各视图状态与会话共用同一持久化端口和 Activity 列表
+        history.persistence = engine.persistence
+        stashes.persistence = engine.persistence
+        comparison.persistence = engine.persistence
+        branchesReview.comparison.persistence = engine.persistence
+        fileHistory.persistence = engine.persistence
+        reflog.detail.persistence = engine.persistence
+
+        history.activities = activities
+        stashes.activities = activities
+        submodules.activities = activities
+        worktrees.activities = activities
+        nestedRepositories.activities = activities
+        fileHistory.activities = activities
+        fileContent.activities = activities
+
+        // Reflog 的详情不读引用，徽标、Refs 行与 HEAD 取本窗口历史的引用快照
+        reflog.detail.referenceSource = history
+
+        // 服务器仓库读完工作树清单后，查找仓库目录与新出现的工作树在这台 Mac 上的挂载
+        worktrees.onLoad = { [weak self] in self?.locateMounts() }
+
+        // 恢复的引用已不存在时，回到安全的 Working Copy 视图。
+        history.onRestoreFailure = { [weak self] in
+            self?.activeView = .workingCopy
+            self?.onViewReset?()
+        }
+
+        // 回到历史时要找的提交排得很靠后时，由窗口询问是否继续加载
+        history.onSlowLookup = { [weak self] in self?.onConfirm?($0) }
+
+        // 历史引用快照变化时同步轻量的引用可用性摘要到无头引擎句柄
+        history.onSnapshotChanged = { [weak self] snapshot in
+            self?.syncReferenceSummary(snapshot)
+        }
+
+        // 将无头乐观暂存状态机变更同步至 `@Observable` 属性
+        handle.staging.onChange = { [weak self] event in
+            guard let self else { return }
+
+            if case .changed(let phase, let overrides) = event {
+                staging = phase
+                stagingOverrides = overrides
+            }
+        }
     }
 }

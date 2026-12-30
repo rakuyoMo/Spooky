@@ -1,10 +1,15 @@
-//! 扩展视图状态机：储藏、引用日志、子模块与工作树无头引擎。
+//! 扩展视图状态机：储藏、引用日志、子模块、工作树与嵌套仓库无头引擎。
 
+pub mod nested_repository_state;
 pub mod reflog_state;
 pub mod stash_state;
 pub mod submodule_state;
 pub mod worktree_state;
 
+pub use nested_repository_state::{
+    NestedRepositoryRefreshOutcome, NestedRepositoryRefreshTicket, NestedRepositoryStateEngine,
+    NestedRepositoryStateSnapshot, PreparedNestedRepositoryRefresh,
+};
 pub use reflog_state::{
     CompactReflogStore, PreparedReflogPage, REFLOG_PAGE_SIZE, ReflogNextPageOutcome,
     ReflogPageOutcome, ReflogPageTicket, ReflogStateEngine, ReflogStateSnapshot,

@@ -54,6 +54,9 @@ public final class RepositoryEngineHandle {
     /// 工作树清单无头状态机。
     public let worktrees: HeadlessWorktreeStateEngine
 
+    /// 嵌套仓库清单无头状态机。
+    public let nestedRepositories: HeadlessNestedRepositoryStateEngine
+
     /// 分支整理无头状态机。
     public let branchesReview: HeadlessBranchesReviewStateEngine
 
@@ -134,6 +137,7 @@ public final class RepositoryEngineHandle {
         reflog = HeadlessReflogStateEngine(ffi: ffi.reflog())
         submodules = HeadlessSubmoduleStateEngine(ffi: ffi.submodules())
         worktrees = HeadlessWorktreeStateEngine(ffi: ffi.worktrees())
+        nestedRepositories = HeadlessNestedRepositoryStateEngine(ffi: ffi.nestedRepositories())
         branchesReview = HeadlessBranchesReviewStateEngine(ffi: ffi.branchesReview())
         pullRequests = HeadlessPullRequestStateEngine(ffi: ffi.pullRequests())
         location = ffi.location().map(EngineFFI.fromFFI)

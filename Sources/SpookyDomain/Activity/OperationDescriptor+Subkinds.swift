@@ -646,6 +646,9 @@ public enum ReadOperationKind: Codable, Equatable, Hashable, Sendable {
     /// 读取工作树清单。
     case worktrees
 
+    /// 读取嵌套仓库清单。
+    case nestedRepositories
+
     /// 读取暂存侧 Diff。
     case stagedDiff
 

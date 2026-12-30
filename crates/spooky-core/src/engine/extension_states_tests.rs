@@ -13,8 +13,9 @@ use crate::stash::StashEntry;
 
 use super::CoreEngine;
 use super::extension_states::{
-    CompactReflogStore, REFLOG_PAGE_SIZE, ReflogStateEngine, StashSelectionId, StashStateEngine,
-    SubmoduleStateEngine, WorktreeStateEngine, stash_selection_after_refresh,
+    CompactReflogStore, NestedRepositoryStateEngine, REFLOG_PAGE_SIZE, ReflogStateEngine,
+    StashSelectionId, StashStateEngine, SubmoduleStateEngine, WorktreeStateEngine,
+    stash_selection_after_refresh,
 };
 use super::history_state::HISTORY_AUTO_EXPAND_KEY;
 use super::ports::{InMemoryPersistence, PersistencePort};
@@ -536,10 +537,22 @@ fn worktree_others_of_branch_map_and_handle_events() {
             .await
             .expect("sub refresh");
 
+        let nested_ticket = handle
+            .nested_repositories
+            .begin_refresh()
+            .expect("nested ticket");
+        assert!(handle.nested_repositories.begin_refresh().is_none());
+        let _ = handle
+            .nested_repositories
+            .execute_refresh(&runner, &nested_ticket, &CancelToken::new())
+            .await
+            .expect("nested refresh");
+
         handle.suspend_reads_for_writing();
         assert!(handle.stashes.begin_refresh().is_some());
         assert!(handle.submodules.begin_refresh().is_some());
         assert!(handle.worktrees.begin_refresh().is_some());
+        assert!(handle.nested_repositories.begin_refresh().is_some());
 
         handle.close();
 
@@ -547,6 +560,7 @@ fn worktree_others_of_branch_map_and_handle_events() {
         let mut saw_reflog = false;
         let mut saw_submodule = false;
         let mut saw_worktree = false;
+        let mut saw_nested = false;
 
         while let Ok(event) = rx.try_recv() {
             match event {
@@ -554,6 +568,7 @@ fn worktree_others_of_branch_map_and_handle_events() {
                 RepositoryEngineEvent::ReflogUpdated { .. } => saw_reflog = true,
                 RepositoryEngineEvent::SubmodulesUpdated { .. } => saw_submodule = true,
                 RepositoryEngineEvent::WorktreesUpdated { .. } => saw_worktree = true,
+                RepositoryEngineEvent::NestedRepositoriesUpdated { .. } => saw_nested = true,
                 _ => {}
             }
         }
@@ -562,6 +577,7 @@ fn worktree_others_of_branch_map_and_handle_events() {
         assert!(saw_reflog);
         assert!(saw_submodule);
         assert!(saw_worktree);
+        assert!(saw_nested);
     });
 }
 
@@ -668,5 +684,211 @@ fn extension_engines_two_phase_interleaving_and_reload_diffs_contracts() {
         let stale_wt = wt_engine.commit_refresh_read(&wt_ticket, &wt_prepared, false);
         assert!(!stale_wt.applied);
         assert!(wt_engine.items().is_empty());
+    });
+}
+
+#[test]
+fn nested_repository_state_single_flight_cancel_generation_isolation_and_selection() {
+    runtime().block_on(async {
+        let repo = TempGitRepo::new();
+        let runner = repo.runner();
+
+        std::fs::write(repo.path().join("root.txt"), "root\n").expect("write root");
+        git_output(&runner, &["add", "root.txt"]).await;
+        git_output(&runner, &["commit", "-qm", "root"]).await;
+
+        let nested_dir = repo.path().join("packages/tool");
+        std::fs::create_dir_all(&nested_dir).expect("create nested dir");
+        let nested_path_str = strip_windows_verbatim_prefix(&nested_dir)
+            .to_string_lossy()
+            .into_owned();
+        git_output(
+            &runner,
+            &["-C", &nested_path_str, "init", "-q", "-b", "main"],
+        )
+        .await;
+        std::fs::write(nested_dir.join("a.txt"), "nested\n").expect("write nested file");
+        git_output(&runner, &["-C", &nested_path_str, "add", "a.txt"]).await;
+        git_output(
+            &runner,
+            &["-C", &nested_path_str, "commit", "-qm", "nested"],
+        )
+        .await;
+
+        let engine = NestedRepositoryStateEngine::new();
+
+        // 单飞守卫与取消释放：在途刷新期间拒绝重入，取消后自动释放单飞句柄允许再次发起。
+        let cancelled_ticket = engine.begin_refresh().expect("first ticket");
+        assert!(engine.begin_refresh().is_none());
+
+        let pre_cancelled = CancelToken::new();
+        pre_cancelled.cancel();
+
+        let cancelled_outcome = engine
+            .execute_refresh(&runner, &cancelled_ticket, &pre_cancelled)
+            .await
+            .expect("cancelled refresh returns stale cleanly");
+        assert!(!cancelled_outcome.applied);
+        assert!(!engine.snapshot().is_loaded);
+
+        // `suspend()` 代次隔离：获取票据并完成后台读取后挂起，旧票据回写必须被拒绝且不污染状态。
+        let stale_ticket = engine.begin_refresh().expect("ticket after cancel release");
+        let prepared = engine
+            .prepare_refresh_read(&runner, &stale_ticket, &CancelToken::new())
+            .await
+            .expect("prepare nested refresh");
+
+        engine.suspend();
+        assert!(!engine.is_generation_current(stale_ticket.generation));
+
+        let stale_outcome = engine.commit_refresh_read(&stale_ticket, &prepared, false);
+        assert!(!stale_outcome.applied);
+        assert!(engine.items().is_empty());
+        assert!(!engine.snapshot().is_loaded);
+
+        // 正常提交后可读到嵌套仓库列表与选中项。
+        let fresh_ticket = engine.begin_refresh().expect("fresh ticket");
+        let fresh_prepared = engine
+            .prepare_refresh_read(&runner, &fresh_ticket, &CancelToken::new())
+            .await
+            .expect("fresh prepare");
+        let applied = engine.commit_refresh_read(&fresh_ticket, &fresh_prepared, false);
+
+        assert!(applied.applied);
+        assert_eq!(applied.items.len(), 1);
+        assert_eq!(applied.items[0].relative_path, "packages/tool");
+        assert_eq!(applied.items[0].branch.as_deref(), Some("refs/heads/main"));
+        assert!(applied.items[0].head.is_some());
+        assert!(engine.snapshot().is_loaded);
+        assert_eq!(engine.snapshot().item_count, 1);
+
+        assert!(engine.set_selected_path(Some("packages/tool".to_owned())));
+        assert!(!engine.set_selected_path(Some("packages/tool".to_owned())));
+        assert_eq!(
+            engine.selected().expect("selected nested").relative_path,
+            "packages/tool"
+        );
+
+        // `close()` 递增代次、清空快照与选区，并拦截关闭前准备好的迟到提交。
+        let closing_ticket = engine.begin_refresh().expect("closing ticket");
+        let closing_prepared = engine
+            .prepare_refresh_read(&runner, &closing_ticket, &CancelToken::new())
+            .await
+            .expect("closing prepare");
+
+        engine.close();
+        assert!(engine.items().is_empty());
+        assert!(engine.selected().is_none());
+        assert!(!engine.snapshot().is_loaded);
+        assert_eq!(engine.snapshot().item_count, 0);
+
+        let closed_stale = engine.commit_refresh_read(&closing_ticket, &closing_prepared, false);
+        assert!(!closed_stale.applied);
+        assert!(engine.items().is_empty());
+        assert!(!engine.snapshot().is_loaded);
+    });
+}
+
+#[test]
+fn nested_repository_state_rejects_replayed_mismatched_and_cross_engine_tickets() {
+    runtime().block_on(async {
+        let repo = TempGitRepo::new();
+        let runner = repo.runner();
+
+        std::fs::write(repo.path().join("root.txt"), "root\n").expect("write root");
+        git_output(&runner, &["add", "root.txt"]).await;
+        git_output(&runner, &["commit", "-qm", "root"]).await;
+
+        let alpha_dir = repo.path().join("packages/alpha");
+        std::fs::create_dir_all(&alpha_dir).expect("create alpha dir");
+        let alpha_path = strip_windows_verbatim_prefix(&alpha_dir)
+            .to_string_lossy()
+            .into_owned();
+        git_output(&runner, &["-C", &alpha_path, "init", "-q", "-b", "main"]).await;
+
+        let engine = NestedRepositoryStateEngine::new();
+
+        // 票据 A 完成首轮刷新并写入仅含 `packages/alpha` 的清单。
+        let ticket_a = engine.begin_refresh().expect("ticket A");
+        let prepared_a = engine
+            .prepare_refresh_read(&runner, &ticket_a, &CancelToken::new())
+            .await
+            .expect("prepare A");
+        let outcome_a = engine.commit_refresh_read(&ticket_a, &prepared_a, false);
+        assert!(outcome_a.applied);
+        assert_eq!(outcome_a.items.len(), 1);
+
+        // 同代次下新增 `packages/beta` 并用票据 B 提交更新后的清单。
+        let beta_dir = repo.path().join("packages/beta");
+        std::fs::create_dir_all(&beta_dir).expect("create beta dir");
+        let beta_path = strip_windows_verbatim_prefix(&beta_dir)
+            .to_string_lossy()
+            .into_owned();
+        git_output(&runner, &["-C", &beta_path, "init", "-q", "-b", "main"]).await;
+
+        let ticket_b = engine.begin_refresh().expect("ticket B");
+        assert_eq!(ticket_a.generation, ticket_b.generation);
+
+        let prepared_b = engine
+            .prepare_refresh_read(&runner, &ticket_b, &CancelToken::new())
+            .await
+            .expect("prepare B");
+        let outcome_b = engine.commit_refresh_read(&ticket_b, &prepared_b, false);
+        assert!(outcome_b.applied);
+        assert_eq!(outcome_b.items.len(), 2);
+
+        let revision_after_b = engine.snapshot().revision;
+
+        // 重放已消费的同代次票据 A 与准备结果 A，必须被拒绝且不得覆盖票据 B 的结果。
+        let replayed_commit = engine.commit_refresh_read(&ticket_a, &prepared_a, false);
+        assert!(!replayed_commit.applied);
+        assert_eq!(engine.items().len(), 2);
+        assert_eq!(engine.snapshot().revision, revision_after_b);
+
+        // 重放已消费票据 A 调用失败收口，同样必须被拒绝且不得推进修订号。
+        assert!(!engine.fail_refresh_read(&ticket_a, false));
+        assert_eq!(engine.snapshot().revision, revision_after_b);
+
+        // 当前在途票据 C 若与票据 A 的准备结果错配，必须被拒绝且不得消耗票据 C 的在途占位。
+        let ticket_c = engine.begin_refresh().expect("ticket C");
+        let mismatched = engine.commit_refresh_read(&ticket_c, &prepared_a, false);
+        assert!(!mismatched.applied);
+        assert!(engine.begin_refresh().is_none());
+
+        // 票据 C 携带自身准备结果仍可正常提交并释放单飞占位。
+        let prepared_c = engine
+            .prepare_refresh_read(&runner, &ticket_c, &CancelToken::new())
+            .await
+            .expect("prepare C");
+        let outcome_c = engine.commit_refresh_read(&ticket_c, &prepared_c, false);
+        assert!(outcome_c.applied);
+
+        // 两个同处于初始代次 `0` 的独立引擎之间不得混用票据与准备结果。
+        let engine_one = NestedRepositoryStateEngine::new();
+        let engine_two = NestedRepositoryStateEngine::new();
+
+        let cross_ticket = engine_one.begin_refresh().expect("engine one ticket");
+        let cross_prepared = engine_one
+            .prepare_refresh_read(&runner, &cross_ticket, &CancelToken::new())
+            .await
+            .expect("engine one prepare");
+
+        let cross_commit = engine_two.commit_refresh_read(&cross_ticket, &cross_prepared, false);
+        assert!(!cross_commit.applied);
+        assert!(!engine_two.snapshot().is_loaded);
+        assert!(engine_two.items().is_empty());
+
+        assert!(!engine_two.fail_refresh_read(&cross_ticket, false));
+        assert!(!engine_two.snapshot().is_loaded);
+
+        // 归属 `engine_one` 的票据仍可由自身正常消费。
+        let own_commit = engine_one.commit_refresh_read(&cross_ticket, &cross_prepared, false);
+        assert!(own_commit.applied);
+
+        // 当前在途票据被取消时拒绝采纳，但必须释放单飞占位以允许后续刷新。
+        let cancelled_ticket = engine_two.begin_refresh().expect("engine two ticket");
+        assert!(!engine_two.fail_refresh_read(&cancelled_ticket, true));
+        assert!(!engine_two.snapshot().is_loaded);
+        assert!(engine_two.begin_refresh().is_some());
     });
 }

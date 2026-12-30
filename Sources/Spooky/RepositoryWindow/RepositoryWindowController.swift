@@ -897,6 +897,11 @@ extension RepositoryWindowController {
             workingCopySplit = nil
             historySplit = nil
             return makeWorktreeDetailView()
+
+        case .nestedRepository:
+            workingCopySplit = nil
+            historySplit = nil
+            return makeNestedRepositoryDetailView()
         }
     }
 

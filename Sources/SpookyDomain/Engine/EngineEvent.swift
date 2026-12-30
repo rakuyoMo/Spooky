@@ -86,6 +86,9 @@ public enum RepositoryEngineEvent: Sendable, Equatable {
     /// 工作树清单状态已更新（携带修订号与工作树数量）。
     case worktreesUpdated(revision: UInt64, count: Int)
 
+    /// 嵌套仓库清单状态已更新（携带修订号与嵌套仓库数量）。
+    case nestedRepositoriesUpdated(revision: UInt64, count: Int)
+
     /// 分支审阅清单、筛选或选择状态已更新（携带修订号与条目数量）。
     case branchesReviewUpdated(revision: UInt64, itemCount: Int)
 
