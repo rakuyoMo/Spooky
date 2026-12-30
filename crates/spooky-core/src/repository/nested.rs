@@ -2102,7 +2102,7 @@ mod tests {
                 .map(|item| item.relative_path.as_str())
                 .collect();
 
-            let mut expected_rels = vec![
+            let expected_rels = vec![
                 "commondir-repo",
                 "empty-gitdir-file/inner-valid",
                 "incomplete-dotgit/inner-valid",
@@ -2116,13 +2116,9 @@ mod tests {
                 "valid-detached-sha1",
                 "valid-detached-sha256",
                 "valid-sub",
+                #[cfg(unix)]
+                "valid-symlink-head",
             ];
-
-            #[cfg(unix)]
-            {
-                expected_rels.push("valid-symlink-head");
-                expected_rels.sort_by(|left, right| natural_cmp(left, right));
-            }
 
             assert_eq!(rels, expected_rels);
 
