@@ -164,7 +164,7 @@ struct UserProfilesSettingsView: View {
             Text(failure.message)
         }
         .task {
-            keys = await hosts.localSigningKeys()
+            await reloadKeys()
         }
     }
 }
@@ -301,6 +301,23 @@ extension UserProfilesSettingsView {
         }
     }
 
+    /// 按当前本机全局生效 OpenPGP 程序刷新可用签名密钥列表，任务取消时保留既有列表。
+    private func reloadKeys() async {
+        let configured = await hosts.localConfiguredGPGProgram()
+
+        guard !Task.isCancelled else {
+            return
+        }
+
+        let loaded = await hosts.localSigningKeys(configuredProgram: configured)
+
+        guard !Task.isCancelled else {
+            return
+        }
+
+        keys = loaded
+    }
+
     /// 在设置窗口上打开新增档案编辑框，显式走 `create` 路径。
     private func addNewProfile() {
         let draft = UserProfile(title: AppLocalization.text("profiles.newProfile"), name: "", email: "")
@@ -317,7 +334,7 @@ extension UserProfilesSettingsView {
                     let created = try profiles.create(saved)
                     selection = created.id
                 },
-                { Task { keys = await hosts.localSigningKeys() } }
+                { Task { await reloadKeys() } }
             )
         )
     }
@@ -338,7 +355,7 @@ extension UserProfilesSettingsView {
                     let updated = try profiles.update(basedOn: original, saved)
                     selection = updated.id
                 },
-                { Task { keys = await hosts.localSigningKeys() } }
+                { Task { await reloadKeys() } }
             )
         )
     }
@@ -360,6 +377,19 @@ struct UserProfileEditor: View {
 
         /// 最近一次保存失败的错误说明；字段变化或重试成功后清空。
         var saveError: String? = nil
+
+        /// 本机可用的签名密钥；先用打开时传入的，打开后异步刷新并按代次丢弃过期或已取消回写。
+        private(set) var keys: [SigningKey]
+
+        /// 本机全局配置中生效的 OpenPGP 程序路径（已展开 `~`）。
+        private(set) var configuredGPGProgram: String? = nil
+
+        /// 本机 GPG 探测状态，决定菜单底部 “新建 GPG 密钥…” 项是否可用及提示文案。
+        private(set) var gpgAvailability = LocalGPGAvailability.notFound
+
+        /// 刷新密钥列表与 GPG 探测状态的代次计数器，用于丢弃过期异步回写。
+        @ObservationIgnored
+        private var refreshGeneration: UInt64 = 0
 
         /// 打开编辑框时冻结捕获的原始档案基准；新建档案时为 `nil`。
         @ObservationIgnored
@@ -390,12 +420,57 @@ struct UserProfileEditor: View {
         init(
             profile: UserProfile,
             profiles: UserProfilesStore,
-            originalProfile: UserProfile? = nil
+            originalProfile: UserProfile? = nil,
+            keys: [SigningKey] = []
         ) {
             self.profile = profile
             self.profiles = profiles
             self.originalProfile = originalProfile
                 ?? profiles.items.first { $0.id == profile.id }
+            self.keys = keys
+        }
+
+        /// 并发刷新本机签名密钥列表与 GPG 可用性，按代次丢弃过期或已取消的异步回写。
+        func reloadSigningState(hosts: HostEngine) async {
+            refreshGeneration &+= 1
+            let generation = refreshGeneration
+            let configured = await hosts.localConfiguredGPGProgram()
+
+            guard !Task.isCancelled, generation == refreshGeneration else {
+                return
+            }
+
+            async let loadedKeys = hosts.localSigningKeys(configuredProgram: configured)
+            async let availability = hosts.resolveLocalGPG(configuredProgram: configured)
+
+            let (resolvedKeys, resolvedAvailability) = await (loadedKeys, availability)
+
+            guard !Task.isCancelled, generation == refreshGeneration else {
+                return
+            }
+
+            configuredGPGProgram = configured
+            keys = resolvedKeys
+            gpgAvailability = resolvedAvailability
+        }
+
+        /// 新建 GPG 密钥后刷新本机密钥列表并选中新密钥；取消时保留原草稿与列表不改写。
+        func applyCreatedGPGKey(
+            _ key: SigningKey,
+            hosts: HostEngine
+        ) async -> CreateGPGKeyDialog.FormState.ApplyResult {
+            await reloadSigningState(hosts: hosts)
+
+            guard !Task.isCancelled else {
+                return .notApplied(reason: .writeFailed, canRetry: true)
+            }
+
+            if !keys.contains(where: { $0.value == key.value }) {
+                keys.insert(key, at: 0)
+            }
+
+            profile.signingKey = key.value
+            return .applied
         }
 
         /// 提交当前输入；失败或编辑基准已失效时保留全部输入并记录错误文案，绝不触发 `close` 或复活已删记录。
@@ -442,10 +517,6 @@ struct UserProfileEditor: View {
     /// 关闭对话框。
     let close: () -> Void
 
-    /// 本机可用的签名密钥；先用打开时传入的，打开后重新列出，agent 里的密钥可能随时增减。
-    @State
-    private var keys: [SigningKey]
-
     /// 打开时档案里的签名密钥；本机找不到它时仍作为一项留在菜单里。
     private let configuredKey: String?
 
@@ -479,7 +550,7 @@ struct UserProfileEditor: View {
             form.saveError = nil
         }
         .task {
-            keys = await hosts.localSigningKeys()
+            await form.reloadSigningState(hosts: hosts)
         }
     }
 
@@ -508,10 +579,10 @@ struct UserProfileEditor: View {
             initialValue: FormState(
                 profile: profile,
                 profiles: profiles,
-                originalProfile: isNew ? nil : (originalProfile ?? profile)
+                originalProfile: isNew ? nil : (originalProfile ?? profile),
+                keys: keys
             )
         )
-        _keys = State(initialValue: keys)
         self.isNew = isNew
         self.onSave = onSave
         self.close = close
@@ -560,31 +631,65 @@ extension UserProfileEditor {
 extension UserProfileEditor {
     /// 本机找不到的已配置密钥，菜单里显示为不可选的一项。
     private var unknownKey: String? {
-        configuredKey.flatMap { value in keys.contains { $0.matches(value) } ? nil : value }
+        configuredKey.flatMap { value in form.keys.contains { $0.matches(value) } ? nil : value }
     }
 
     /// 菜单的选中项：档案的密钥能对上本机的某把密钥时选中那一把，保存时写入它的完整写法。
     private var selectedKey: Binding<String?> {
         Binding(
-            get: { form.profile.signingKey.map { value in keys.first { $0.matches(value) }?.value ?? value } },
+            get: { form.profile.signingKey.map { value in form.keys.first { $0.matches(value) }?.value ?? value } },
             set: { form.profile.signingKey = $0 }
         )
     }
 
-    /// 签名密钥的弹出菜单：本机的 OpenPGP 与 SSH 密钥，找不到的已配置密钥，最后是不带密钥；本机没有密钥时整行不可用。
-    ///
-    /// 下拉填满输入列，与上面几行的输入框左右对齐；菜单项与弹出按钮都不带提示。
+    /// 签名密钥的弹出菜单：本机的 OpenPGP 与 SSH 密钥、找不到的已配置密钥、不带密钥与底部 “新建 GPG 密钥…”；
+    /// 即使本机尚无已有密钥也保持可交互，菜单项与弹出按钮不带密钥提示，但置灰的新建项始终带原因提示。
     private var signingKeyRow: some View {
         GridRow {
             Text(AppLocalization.text("profiles.signingKey"))
-                .foregroundStyle(keys.isEmpty ? Color(nsColor: .disabledControlTextColor) : Color.primary)
                 .fixedSize()
                 .gridColumnAlignment(.trailing)
 
-            SigningKeyPopUp(keys: keys, unknown: unknownKey, selection: selectedKey, showsToolTips: false)
-                .disabled(keys.isEmpty)
-                .accessibilityLabel(AppLocalization.text("profiles.signingKey"))
+            SigningKeyPopUp(
+                keys: form.keys,
+                unknown: unknownKey,
+                selection: selectedKey,
+                showsToolTips: false,
+                createAction: SigningKeyPopUp.CreateAction(availability: form.gpgAvailability) {
+                    presentCreateGPGKey()
+                }
+            )
+            .accessibilityLabel(AppLocalization.text("profiles.signingKey"))
         }
+    }
+
+    /// 在当前档案编辑 sheet 之上打开新建 GPG 密钥对话框，生成成功后同步刷新列表并自动选中新密钥。
+    private func presentCreateGPGKey() {
+        let hosts = hosts
+        let configured = form.configuredGPGProgram
+        let form = form
+
+        CreateGPGKeyDialog.present(
+            name: form.profile.name,
+            email: form.profile.email,
+            repository: nil,
+            operations: .local { request in
+                try await hosts.createLocalGPGKey(request, configuredProgram: configured)
+            },
+            in: NSApp.keyWindow,
+            onCreated: { [weak form] key in
+                guard let form else {
+                    return .notApplied(reason: .writeFailed, canRetry: true)
+                }
+
+                return await form.applyCreatedGPGKey(key, hosts: hosts)
+            },
+            onCancelAfterLocalCreate: { [weak form] in
+                Task {
+                    await form?.reloadSigningState(hosts: hosts)
+                }
+            }
+        )
     }
 
     /// 一行标签与占满余下宽度、可见高 24 pt 的输入框；输入列至少从 145 开始，标签长时随之右移，头部文字跟着它。

@@ -1,5 +1,6 @@
 import Foundation
 import SpookyMacAdapters
+import SpookyServices
 
 // MARK: - Write Entry
 
@@ -23,10 +24,12 @@ extension RepositorySession {
     ///   - success: 成功后调用；期间关闭或换了仓库时不调用。
     ///   - failureNote: 失败时补在错误说明前的结构化补充说明，如同步停在了哪一步。
     ///   - available: 排队后轮到时的核对，以本会话调用入口所用的同一条 `can…` 规则；为 nil 时只核对仓库能否写入。
-    ///   - withdrawn: 在队列里取消或轮到时没有执行时调用，撤回先显示的目标状态。
+    ///   - withdrawn: 在队列里取消或轮到时没有执行时调用，透传撤回原因以撤回先显示的目标状态。
     ///   - asksToStash: 排进队列的检出：轮到时按那时的状态，有已跟踪文件的修改就按设置先询问是否储藏，询问期间占着轮次。
     ///   - turn: 轮到时询问后接着执行的那一项：在它占着的轮次上执行，不另排队。
+    ///   - registered: 写操作被接受（立即开始或入队前）时回调对应 `RepositoryWrite`，供调用方按身份精确取消。
     ///   - started: 开始执行后调用，`writeTask` 已是这个写操作：仓库空闲时在接受时，排队时在轮到时；询问后接着执行的不调用。
+    ///   - completion: 写操作实际结束时在主线程回调，传入是否真实成功完成（未出错、未取消且未切换仓库）。
     /// - Returns: 是否已开始执行或已排进队列；仓库不能写入、后台写操作遇上仓库不空闲、询问期间那一项已被取消时为 false。
     @discardableResult
     func performGit(
@@ -42,10 +45,12 @@ extension RepositorySession {
         success: (() -> Void)? = nil,
         failureNote: (() -> FailureNoteDescriptor?)? = nil,
         available: (@MainActor (RepositorySession) -> Bool)? = nil,
-        withdrawn: (@MainActor () -> Void)? = nil,
+        withdrawn: (@MainActor (WriteQueueReason) -> Void)? = nil,
         asksToStash: Bool = false,
         turn: RepositoryWrite? = nil,
-        started: (@MainActor () -> Void)? = nil
+        registered: (@MainActor (RepositoryWrite) -> Void)? = nil,
+        started: (@MainActor () -> Void)? = nil,
+        completion: (@MainActor (Bool) -> Void)? = nil
     ) -> Bool {
         guard canWrite, let repository else {
             return false
@@ -61,7 +66,8 @@ extension RepositorySession {
             background: background,
             undo: undo,
             success: success,
-            failureNote: failureNote
+            failureNote: failureNote,
+            completion: completion
         )
 
         let queue = engine.writeQueue
@@ -72,6 +78,7 @@ extension RepositorySession {
                 return false
             }
 
+            registered?(turn)
             execute(writeOperation, as: turn)
             return true
         }
@@ -85,18 +92,23 @@ extension RepositorySession {
             available: available,
             withdraw: withdrawn
         ) { [weak self] write in
+            guard let self else {
+                return true
+            }
+
             // 排进队列的检出轮到时先看要不要询问储藏，询问期间占着轮次
-            if asksToStash, self?.askToStash(before: writeOperation, holding: write) ?? false {
+            if asksToStash, askToStash(before: writeOperation, holding: write) {
                 return false
             }
 
-            self?.execute(writeOperation, as: write)
+            execute(writeOperation, as: write)
             started?()
             return true
         }
 
         // 仓库空闲时立即执行
         if queue.begin(write) {
+            registered?(write)
             execute(writeOperation, as: write)
             started?()
             return true
@@ -117,9 +129,20 @@ extension RepositorySession {
 
         activities.insert(record)
         write.waiting = (record, activities)
+        registered?(write)
         queue.enqueue(write)
 
         return true
+    }
+
+    /// 取消指定的写操作：已在本会话执行中时仅取消对应 `writeTask`，仍在排队时立即移出队列并结束等待记录。
+    func cancelWrite(_ write: RepositoryWrite) {
+        if activeWrite === write {
+            writeTask?.cancel()
+            return
+        }
+
+        engine.writeQueue.cancel(write)
     }
 
     /// 写操作的 Activity 记录：排过队的接着用等待中的记录；不记 Activity 的写操作开始时移除等待中的记录。
@@ -216,4 +239,7 @@ struct GitWriteOperation {
 
     /// 失败时补在错误说明前的结构化补充说明。
     let failureNote: (() -> FailureNoteDescriptor?)?
+
+    /// 写操作实际结束时的完成回调，传入是否真实成功完成。
+    let completion: (@MainActor (Bool) -> Void)?
 }

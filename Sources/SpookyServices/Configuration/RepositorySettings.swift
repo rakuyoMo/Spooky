@@ -154,4 +154,25 @@ extension GitRunner {
             throw RustErrorMapping.mapConfigurationError(error)
         }
     }
+
+    /// 在同一写事务中批量写入或删除仓库本地配置项；中途失败时自动回滚先前改写的键。
+    ///
+    /// - Parameter entries: 配置键与新值；值为 nil 表示删除，此后沿用全局设置。
+    public func setLocalConfig(_ entries: [(key: String, value: String?)]) async throws {
+        try await remote?.requireBundledWrapper()
+
+        let ffiEntries = entries.map { FfiConfigEntry(key: $0.key, value: $0.value) }
+
+        do {
+            try await withRustCancellation { token in
+                try await configSetLocalEntries(
+                    runner: ffi,
+                    entries: ffiEntries,
+                    cancelToken: token
+                )
+            }
+        } catch {
+            throw RustErrorMapping.mapConfigurationError(error)
+        }
+    }
 }

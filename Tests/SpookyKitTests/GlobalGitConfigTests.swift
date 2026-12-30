@@ -19,6 +19,33 @@ struct GlobalGitConfigTests {
         #expect(parsed.signingFormat == SigningFormat.ssh)
         #expect(parsed.signsCommits)
 
+        // `gpg.openpgp.program` 与 `gpg.program` 按出现顺序末项覆盖，与真实 Git 一致。
+        let onlyOpenPGP = try GlobalGitConfiguration.parse(Data("gpg.openpgp.program\n/opt/openpgp/gpg\0".utf8))
+        #expect(onlyOpenPGP.gpgProgram == nil)
+        #expect(onlyOpenPGP.gpgOpenpgpProgram == "/opt/openpgp/gpg")
+        #expect(onlyOpenPGP.effectiveGPGProgram == "/opt/openpgp/gpg")
+
+        let legacyLast = try GlobalGitConfiguration.parse(
+            Data("gpg.openpgp.program\n/opt/openpgp/gpg\0gpg.program\n/opt/legacy/gpg\0".utf8)
+        )
+        #expect(legacyLast.effectiveGPGProgram == "/opt/legacy/gpg")
+
+        let openPGPLast = try GlobalGitConfiguration.parse(
+            Data("gpg.program\n/opt/legacy/gpg\0gpg.openpgp.program\n/opt/openpgp/gpg\0".utf8)
+        )
+        #expect(openPGPLast.effectiveGPGProgram == "/opt/openpgp/gpg")
+
+        // 纯空白与同键后置空值不得复活 `effectiveGPGProgram` 或对应配置字段。
+        let whitespaceOnly = try GlobalGitConfiguration.parse(Data("gpg.program\n   \0".utf8))
+        #expect(whitespaceOnly.gpgProgram == nil)
+        #expect(whitespaceOnly.effectiveGPGProgram == nil)
+
+        let clearedSameKey = try GlobalGitConfiguration.parse(
+            Data("gpg.program\n/opt/legacy/gpg\0gpg.program\n\0".utf8)
+        )
+        #expect(clearedSameKey.gpgProgram == nil)
+        #expect(clearedSameKey.effectiveGPGProgram == nil)
+
         #expect(throws: RepositoryReadError.malformedOutput("global config")) {
             try GlobalGitConfiguration.parse(Data("user.name\nTruncated".utf8))
         }

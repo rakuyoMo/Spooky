@@ -1,5 +1,7 @@
 import Foundation
 import SpookyMacAdapters
+import SpookyServices
+import Synchronization
 
 // MARK: - Structured Commands
 
@@ -503,14 +505,7 @@ extension RepositorySession {
         case .setSigningKey(let key):
             performGit(
                 { runner, _ in
-                    try await runner.setLocalConfig(RepositorySettings.Key.signingKey, to: key)
-
-                    if let key {
-                        try await runner.setLocalConfig(
-                            RepositorySettings.Key.signingFormat,
-                            to: SigningFormat(key: key).rawValue
-                        )
-                    }
+                    try await runner.setLocalConfig(Self.signingKeyConfigEntries(for: key))
                 },
                 operation: .settings(.write),
                 touchesWorkingCopy: false
@@ -520,11 +515,224 @@ extension RepositorySession {
             false
         }
     }
+
+    /// 经仓库写队列以单事务写入 `user.signingkey` 与 `gpg.format`，并等待真实落盘或撤回 / 失败结局。
+    ///
+    /// - Parameters:
+    ///   - key: 要写入的签名密钥标识。
+    ///   - expectedRepository: 打开新建对话框时冻结的目标仓库位置。
+    /// - Returns: 真实写回处置结果；仅实际写入落盘且目标仓库未切换时返回 `.applied`。
+    func applySigningKey(
+        _ key: String,
+        expectedRepository: RepositoryLocation
+    ) async -> CreateGPGKeyDialog.FormState.ApplyResult {
+        guard repository == expectedRepository else {
+            return .notApplied(reason: .repositoryChanged, canRetry: false)
+        }
+
+        guard canWrite, !Task.isCancelled else {
+            return .notApplied(reason: .repositoryNotWritable, canRetry: true)
+        }
+
+        let state = SigningKeyApplyWaiter()
+        let entries = Self.signingKeyConfigEntries(for: key)
+        let expectedGeneration = generation
+
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                enqueueSigningKeyApply(
+                    entries: entries,
+                    expectedRepository: expectedRepository,
+                    expectedGeneration: expectedGeneration,
+                    state: state,
+                    continuation: continuation
+                )
+            }
+        } onCancel: {
+            state.markCancelledAndCancelRunningTask()
+
+            Task { @MainActor in
+                state.finishCancellationOnMainActor()
+            }
+        }
+    }
+
+    /// 将签名密钥单事务写入提交至仓库写队列，并把 `registered`、`started`、`withdrawn` 与 `completion` 绑定到单次续体等待器。
+    private func enqueueSigningKeyApply(
+        entries: [(key: String, value: String?)],
+        expectedRepository: RepositoryLocation,
+        expectedGeneration: Int,
+        state: SigningKeyApplyWaiter,
+        continuation: CheckedContinuation<CreateGPGKeyDialog.FormState.ApplyResult, Never>
+    ) {
+        if state.isCancelled || Task.isCancelled {
+            continuation.resume(returning: .notApplied(reason: .repositoryNotWritable, canRetry: true))
+            return
+        }
+
+        state.continuation = continuation
+
+        let resolveFailure: @MainActor () -> Void = { [weak self] in
+            let result: CreateGPGKeyDialog.FormState.ApplyResult =
+                if let self, repository == expectedRepository, generation == expectedGeneration {
+                    .notApplied(reason: .repositoryNotWritable, canRetry: true)
+                } else {
+                    .notApplied(reason: .repositoryChanged, canRetry: false)
+                }
+
+            state.resolve(result)
+        }
+
+        let resolveWithdrawn: @MainActor (WriteQueueReason) -> Void = { reason in
+            if reason == .closed {
+                state.resolve(.notApplied(reason: .repositoryChanged, canRetry: false))
+            } else {
+                resolveFailure()
+            }
+        }
+
+        let accepted = performGit(
+            { runner, _ in try await runner.setLocalConfig(entries) },
+            operation: .settings(.write),
+            touchesWorkingCopy: false,
+            available: { session in
+                !state.isCancelled
+                    && session.repository == expectedRepository
+                    && session.generation == expectedGeneration
+            },
+            withdrawn: resolveWithdrawn,
+            registered: { [weak self] write in state.attach(write: write, session: self) },
+            started: { [weak self] in state.markStarted(task: self?.writeTask) },
+            completion: { succeeded in
+                if succeeded {
+                    state.resolve(.applied)
+                } else {
+                    resolveFailure()
+                }
+            }
+        )
+
+        if !accepted {
+            resolveFailure()
+        }
+    }
+}
+
+// MARK: - SigningKeyApplyWaiter
+
+/// 单次签名密钥写入等待状态：在 `onCancel` 同步取消在途 `writeTask` 并在主线程撤回队列项，确保挂起续体恰好恢复一次。
+private final class SigningKeyApplyWaiter: Sendable {
+    /// 供 `onCancel` 跨线程同步读写的取消标记与在途写任务句柄。
+    private struct CancelState: Sendable {
+        /// 调用方任务是否已取消。
+        var isCancelled = false
+
+        /// 已开始执行的底层 `writeTask`，供 `onCancel` 同步取消。
+        var runningTask: Task<Void, Never>? = nil
+    }
+
+    /// 保护取消标记与在途 `writeTask` 的互斥锁。
+    private let cancelState = Mutex(CancelState())
+
+    /// 已登记到队列中的对应写操作，用于在排队期主动移出队列。
+    @MainActor
+    private var write: RepositoryWrite? = nil
+
+    /// 持有该写操作的会话弱引用。
+    @MainActor
+    private weak var session: RepositorySession? = nil
+
+    /// 该写操作是否已经进入执行阶段（进入后必经 `completion` 收尾唤醒续体）。
+    @MainActor
+    private var hasStarted = false
+
+    /// 挂起中的异步续体，唤醒一次后立即置空。
+    @MainActor
+    var continuation: CheckedContinuation<CreateGPGKeyDialog.FormState.ApplyResult, Never>? = nil
+
+    /// 调用方任务是否已取消，供排队轮到时的可用性检查立即感知。
+    var isCancelled: Bool {
+        cancelState.withLock { $0.isCancelled }
+    }
+
+    /// 绑定已接受的队列写操作与所属会话。
+    @MainActor
+    func attach(write: RepositoryWrite, session: RepositorySession?) {
+        self.write = write
+        self.session = session
+    }
+
+    /// 记录写操作已启动并登记其 `writeTask`；若登记前已取消则立即同步取消该任务。
+    @MainActor
+    func markStarted(task: Task<Void, Never>?) {
+        hasStarted = true
+
+        guard let task else {
+            return
+        }
+
+        let shouldCancelNow = cancelState.withLock { state -> Bool in
+            state.runningTask = task
+            return state.isCancelled
+        }
+
+        if shouldCancelNow {
+            task.cancel()
+        }
+    }
+
+    /// 在 `onCancel` 触发时同步置位取消并立即取消已在途的 `writeTask`。
+    func markCancelledAndCancelRunningTask() {
+        let taskToCancel = cancelState.withLock { state -> Task<Void, Never>? in
+            state.isCancelled = true
+            return state.runningTask
+        }
+
+        taskToCancel?.cancel()
+    }
+
+    /// 在主线程撤回仍在排队的写入或保底取消执行中的写任务；尚未启动执行时直接恢复挂起续体。
+    @MainActor
+    func finishCancellationOnMainActor() {
+        if let write, let session {
+            self.write = nil
+            session.cancelWrite(write)
+        }
+
+        if !hasStarted {
+            resolve(.notApplied(reason: .repositoryNotWritable, canRetry: true))
+        }
+    }
+
+    /// 幂等唤醒挂起中的续体并清空已持有句柄。
+    @MainActor
+    func resolve(_ result: CreateGPGKeyDialog.FormState.ApplyResult) {
+        guard let pending = continuation else {
+            return
+        }
+
+        continuation = nil
+        write = nil
+        cancelState.withLock { $0.runningTask = nil }
+        pending.resume(returning: result)
+    }
 }
 
 // MARK: - Helpers
 
 extension RepositorySession {
+    /// 生成写入或清除仓库本地签名密钥（含自动推导签名格式）的事务配置项。
+    private static func signingKeyConfigEntries(for key: String?) -> [(key: String, value: String?)] {
+        if let key {
+            [
+                (RepositorySettings.Key.signingKey, key),
+                (RepositorySettings.Key.signingFormat, SigningFormat(key: key).rawValue),
+            ]
+        } else {
+            [(RepositorySettings.Key.signingKey, nil)]
+        }
+    }
+
     /// 删掉一组远端后接替选中的远端：优先取删除前顺序中之后第一个保留项，没有时取之前最近的一项。
     static func neighborRemote(of selected: String, removing removed: [String], in order: [String]) -> String? {
         guard let index = order.firstIndex(of: selected) else {
