@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
 import { columnCount, graphRows } from './graph.ts';
@@ -38,7 +39,8 @@ import {
 } from './pull-requests.ts';
 import { quickScore } from './quick.ts';
 import { createUi, refitSidebar } from './render/context.ts';
-import { demoKeys, demoStrings, format } from './text.ts';
+import type { DemoStrings } from './text.ts';
+import { createText, demoKeys, demoStrings, format } from './text.ts';
 
 /*
  * 演示窗口里纯规则部分的自测：暂存、提交与推送的 Git 语义，快捷操作的匹配，提交图，行内差异与文案。
@@ -291,7 +293,7 @@ test('标题框粘贴多行文字：开头的空行之后第一行是标题，�
     });
 });
 
-test('侧边栏初始状态、文案键登记与 PR 标题更新规则', () => {
+test('侧边栏初始状态、文案键登记与 PR 标题更新规则', async () => {
     // 侧边栏初始展开，文案键覆盖侧边栏切换与 PR 标题、描述编辑对话框
     assert.equal(createUi(data).sidebarCollapsed, false);
 
@@ -307,6 +309,38 @@ test('侧边栏初始状态、文案键登记与 PR 标题更新规则', () => {
 
     for (const key of requiredKeys) {
         assert.ok(keys.has(key), `缺少文案键 ${key}`);
+    }
+
+    assert.equal(keys.has('sidebar.archived'), false);
+
+    // 图标表经 Vite 的 `?inline` 导入 PNG；在原生 Node 测试运行时注册一次性加载钩子以直接验证渲染输出
+    const hooks = registerHooks({
+        load(url, context, nextLoad) {
+            if (url.includes('.png?inline')) {
+                return { format: 'module', shortCircuit: true, source: 'export default "";' };
+            }
+
+            return nextLoad(url, context);
+        },
+    });
+
+    try {
+        const { renderSidebar } = await import('./render/sidebar.ts');
+        const strings = Object.fromEntries(demoKeys.map((key) => [key, key])) as DemoStrings;
+        const sidebarHtml = renderSidebar({
+            state: createState(data),
+            ui: createUi(data),
+            data,
+            text: createText(strings, 'en'),
+            changes: null,
+            appIcon: '',
+            overflowLabel: 'More',
+        });
+        const headings = Array.from(sidebarHtml.matchAll(/<p class="sd-side-head">([^<]+)<\/p>/g), (match) => match[1]);
+
+        assert.deepEqual(headings, ['workspace.group', 'branch.group', 'sidebar.tags', 'remote.group']);
+    } finally {
+        hooks.deregister();
     }
 
     // 校验打开中请求的标题更新：拒绝空白与未改动，保留其他字段并修剪首尾空白

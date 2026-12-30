@@ -62,8 +62,20 @@ extension RepositorySidebarView {
         rows += branchRows
         rows += section(.tags) { displayedRows(in: tagNodes) }
         rows += section(.remotes) { remoteRows }
-        rows += section(.submodules) { filteredSubmodules.map { Self.submoduleRowPrefix + $0.path } }
-        rows += section(.worktrees) { filteredWorktrees.map { Self.worktreeRowPrefix + $0.path } }
+
+        // Submodules 分组只在存在子模块时出现
+        if !session.submodules.items.isEmpty {
+            rows += section(.submodules) {
+                filteredSubmodules.map { Self.submoduleRowPrefix + $0.path }
+            }
+        }
+
+        // Worktrees 分组只在存在其他工作树时出现
+        if !session.worktrees.others.isEmpty {
+            rows += section(.worktrees) {
+                filteredWorktrees.map { Self.worktreeRowPrefix + $0.path }
+            }
+        }
 
         // Nested Repositories 分组只在存在嵌套仓库时出现
         if !session.nestedRepositories.items.isEmpty {
@@ -88,6 +100,7 @@ extension RepositorySidebarView {
     /// Pinned、Branches 与 Archived Branches 三个分组的行。
     private var branchRows: [String?] {
         let pinned = pinnedReferences
+        let archived = archivedReferences
         var rows: [String?] = []
 
         // Pinned 分组只在有置顶分支时出现
@@ -105,8 +118,11 @@ extension RepositorySidebarView {
             return placeholder + head + displayedRows(in: branchNodes(activeReferences, scope: "branches"))
         }
 
-        rows += section(.archived) {
-            displayedRows(in: branchNodes(archivedReferences, scope: "archived"))
+        // Archived Branches 分组只在有未置顶的已归档分支时出现
+        if !archived.isEmpty {
+            rows += section(.archived) {
+                displayedRows(in: branchNodes(archived, scope: "archived"))
+            }
         }
 
         return rows

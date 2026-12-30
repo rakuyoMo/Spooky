@@ -17,7 +17,7 @@ struct RepositorySidebarView: View {
         /// 未归档的本地分支。
         case branches
 
-        /// 已归档的本地分支。
+        /// 已归档的本地分支，只在有未置顶的已归档分支时出现。
         case archived
 
         /// 标签，默认收起。
@@ -29,10 +29,10 @@ struct RepositorySidebarView: View {
         /// SVN 远端及其跟踪引用。
         case svn
 
-        /// 子模块。
+        /// 子模块，只在存在子模块时出现。
         case submodules
 
-        /// 本窗口仓库之外的工作树。
+        /// 本窗口仓库之外的工作树，只在存在其他工作树时出现。
         case worktrees
 
         /// 当前仓库工作区内的嵌套仓库，只在存在嵌套仓库时出现。

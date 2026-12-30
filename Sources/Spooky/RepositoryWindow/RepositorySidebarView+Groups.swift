@@ -55,21 +55,26 @@ extension RepositorySidebarView {
         }
     }
 
-    /// Archived Branches 分组：没有置顶的已归档分支，同样按 “/” 折叠；没有归档分支时只有标题。
+    /// Archived Branches 分组：只在有未置顶的已归档本地分支时出现，里面同样按 “/” 折叠。
+    @ViewBuilder
     var archivedBranches: some View {
-        sidebarSection(.archived) {
-            SidebarRefTreeView(
-                nodes: branchNodes(archivedReferences, scope: "archived"),
-                isExpanded: isExpanded
-            ) { node in
-                if let ref = node.reference {
-                    localBranchRow(ref, name: node.name)
+        let archived = archivedReferences
+
+        if !archived.isEmpty {
+            sidebarSection(.archived) {
+                SidebarRefTreeView(
+                    nodes: branchNodes(archived, scope: "archived"),
+                    isExpanded: isExpanded
+                ) { node in
+                    if let ref = node.reference {
+                        localBranchRow(ref, name: node.name)
+                    }
+                } folder: { node in
+                    folderLabel(node, destination: .branchFolder(node.path))
                 }
-            } folder: { node in
-                folderLabel(node, destination: .branchFolder(node.path))
+            } header: {
+                ArchivedGroupHeader(session: session, request: request)
             }
-        } header: {
-            ArchivedGroupHeader(session: session, request: request)
         }
     }
 

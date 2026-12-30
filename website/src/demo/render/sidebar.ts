@@ -115,12 +115,7 @@ export function renderCompactNav({ state, text, ui }: RenderContext): string {
  * 整个列表只占一个 Tab 位置，落在选中的行上，行间用方向键移动；选中的行收在折叠的文件夹里时落在第一行。
  */
 function sideList(context: RenderContext): string {
-    const rows =
-        workspace(context) +
-        branches(context) +
-        `<p class="sd-side-head">${esc(context.text.t('sidebar.archived'))}</p>` +
-        tags(context) +
-        remotes(context);
+    const rows = workspace(context) + branches(context) + tags(context) + remotes(context);
 
     return rows.includes('tabindex="0"') ? rows : rows.replace('tabindex="-1"', 'tabindex="0"');
 }

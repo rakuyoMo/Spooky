@@ -37,7 +37,6 @@ export const demoKeys = [
     'review.title',
     'repositorySettings.title',
     'branch.group',
-    'sidebar.archived',
     'sidebar.tags',
     'remote.group',
     'workspace.changed',
