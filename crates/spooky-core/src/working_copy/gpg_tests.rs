@@ -4,7 +4,6 @@ use crate::foundation::SecretBytes;
 use crate::git::test_support::TempGitRepo;
 use crate::runtime::CancelToken;
 
-use super::commit::gnu_pg_version;
 use super::gpg::{
     CreateGpgKeyRequest, GpgInputErrorKind, GpgKeyAlgorithm, GpgKeyError, GpgKeyExpiration,
     build_gpg_batch_script, check_remote_gpg, effective_gpg_program, encode_remote_import_payload,
@@ -449,7 +448,7 @@ mod unix_integration_tests {
     use crate::git::{GitLocation, GitRunner, GitRuntime};
     use crate::ssh::{SshConfig, SshOperationError, SshRuntime, WrapperBundle};
 
-    use super::super::commit::{GnuPgVersion, SigningFormat};
+    use super::super::commit::{GnuPgVersion, SigningFormat, gnu_pg_version};
     use super::super::gpg::{
         LocalGpgAvailability, create_local_gpg_key, export_local_gpg_secret_key, resolve_local_gpg,
     };
