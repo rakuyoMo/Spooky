@@ -7,19 +7,24 @@ extension RepositorySidebarView {
     /// 子模块行的身份前缀：选中子模块时主视图显示它的状态与配置。
     static let submoduleRowPrefix = "submodule:"
 
-    /// Submodules 分组：按路径排列的子模块，过滤时按名称匹配；没有子模块时只有标题。
+    /// Submodules 分组：只在存在子模块时出现，按路径排列，过滤时按名称匹配。
+    @ViewBuilder
     var submoduleGroup: some View {
-        sidebarSection(.submodules) {
-            ForEach(filteredSubmodules) {
-                submoduleRow($0)
-            }
-        } header: {
-            Text(AppLocalization.text("submodule.group"))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contextMenu {
-                    Button(AppLocalization.text("submodule.add.menu")) { session.requestSubmodule(.add) }
-                        .disabled(!session.canWrite)
+        if !session.submodules.items.isEmpty {
+            sidebarSection(.submodules) {
+                ForEach(filteredSubmodules) {
+                    submoduleRow($0)
                 }
+            } header: {
+                Text(AppLocalization.text("submodule.group"))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contextMenu {
+                        Button(AppLocalization.text("submodule.add.menu")) {
+                            session.requestSubmodule(.add)
+                        }
+                        .disabled(!session.canWrite)
+                    }
+            }
         }
     }
 

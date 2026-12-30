@@ -8,18 +8,23 @@ extension RepositorySidebarView {
     /// 工作树行的身份前缀：选中工作树时主视图显示它的详情。
     static let worktreeRowPrefix = "worktree:"
 
-    /// Worktrees 分组：本窗口仓库之外的工作树，按名称排列，过滤时按路径匹配；标题接受本地分支拖入以新建工作树。
+    /// Worktrees 分组：只在存在本窗口仓库之外的其他工作树时出现，按名称排列，过滤时按路径匹配；标题接受本地分支拖入以新建工作树。
+    @ViewBuilder
     var worktreeGroup: some View {
-        sidebarSection(.worktrees) {
-            ForEach(filteredWorktrees) {
-                worktreeRow($0)
-            }
-        } header: {
-            groupHeader("worktree.group", destination: .worktrees)
-                .contextMenu {
-                    Button(AppLocalization.text("worktree.add.menu")) { session.requestWorktree(.add(revision: nil)) }
-                        .disabled(!session.canWrite)
+        if !session.worktrees.others.isEmpty {
+            sidebarSection(.worktrees) {
+                ForEach(filteredWorktrees) {
+                    worktreeRow($0)
                 }
+            } header: {
+                groupHeader("worktree.group", destination: .worktrees)
+                    .contextMenu {
+                        Button(AppLocalization.text("worktree.add.menu")) {
+                            session.requestWorktree(.add(revision: nil))
+                        }
+                        .disabled(!session.canWrite)
+                    }
+            }
         }
     }
 
