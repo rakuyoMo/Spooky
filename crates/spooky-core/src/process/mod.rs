@@ -1,6 +1,9 @@
 //! 跨平台本机进程执行器与平台路径、环境、标准输入抽象。
 
+use std::fmt;
 use std::path::PathBuf;
+
+use crate::foundation::SecretBytes;
 
 pub mod platform;
 
@@ -41,7 +44,7 @@ pub enum OutputMode {
 }
 
 /// 本机进程标准输入来源。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum ProcessStdin {
     /// 绑定至平台空设备，立即返回 EOF。
     None,
@@ -51,6 +54,23 @@ pub enum ProcessStdin {
 
     /// 以只读方式打开指定路径文件并重定向为标准输入。
     FilePath(PathBuf),
+
+    /// 经纯内存匿名管道异步写入敏感字节，绝不落盘并在写入或中止后自动擦零。
+    PipedSecret(SecretBytes),
+}
+
+impl fmt::Debug for ProcessStdin {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::None => formatter.write_str("None"),
+
+            Self::Bytes(bytes) => formatter.debug_tuple("Bytes").field(bytes).finish(),
+
+            Self::FilePath(path) => formatter.debug_tuple("FilePath").field(path).finish(),
+
+            Self::PipedSecret(_) => formatter.write_str("PipedSecret([REDACTED])"),
+        }
+    }
 }
 
 /// 单条环境变量覆盖项。

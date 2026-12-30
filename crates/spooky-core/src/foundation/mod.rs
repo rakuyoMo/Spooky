@@ -6,6 +6,7 @@ pub mod compression;
 pub mod crypto;
 pub mod diagnostics;
 pub mod redactor;
+pub mod secret;
 
 pub use compression::RawDeflateInflater;
 pub use crypto::{random_bytes, sha256, sha256_chunks, sha256_hex};
@@ -14,6 +15,7 @@ pub use diagnostics::{
     emit_diagnostic, install_diagnostics_sink,
 };
 pub use redactor::redact_diagnostic;
+pub use secret::{SecretBytes, zeroize_bytes};
 
 /// 基础设施操作失败时的统一错误类别。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

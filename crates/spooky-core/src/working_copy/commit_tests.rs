@@ -892,6 +892,7 @@ async fn real_repo_commit_configuration_hooks_path_and_identity() {
     );
     assert!(
         list_local_signing_keys(
+            None,
             &["/nonexistent/spooky-gpg-dir".to_owned()],
             "/nonexistent/spooky-ssh-add",
             &[],
@@ -956,6 +957,7 @@ EOF
     );
 
     let keys = list_local_signing_keys(
+        None,
         &[bin_dir.to_string_lossy().into_owned()],
         &ssh_add_path.to_string_lossy(),
         &[("MOCK_SSH_COMMENT".to_owned(), "custom-agent-key".to_owned())],
@@ -969,6 +971,7 @@ EOF
     assert_eq!(keys[1].comment.as_deref(), Some("custom-agent-key"));
 
     let gpg_only = list_local_signing_keys(
+        None,
         &[bin_dir.to_string_lossy().into_owned()],
         &ssh_add_path.to_string_lossy(),
         &[("MOCK_SSH_EMPTY".to_owned(), "1".to_owned())],
@@ -978,6 +981,143 @@ EOF
 
     assert_eq!(gpg_only.len(), 1);
     assert_eq!(gpg_only[0].format, SigningFormat::OpenPgp);
+
+    // 显式配置的 `configured_gpg_program` 优先于默认搜索目录，且搜索目录在仅有 `gpg2` 时也能命中。
+    let gpg2_dir = temp_repo.path().join("mock-gpg2-bin");
+    std::fs::create_dir_all(&gpg2_dir).expect("创建 mock-gpg2-bin 失败");
+
+    let gpg2_path = gpg2_dir.join("gpg2");
+    let gpg2_script = r#"#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "gpg (GnuPG) 2.4.5"
+  exit 0
+fi
+cat <<'EOF'
+sec:u:255:22:9988776655443322:1700000000:::u:::scESC::::::23::0:
+fpr:::::::::1111222233334444555566667777888899990000:
+uid:u::::1700000000::ACTIVE::Bob <bob@example.com>:
+EOF
+"#;
+    std::fs::write(&gpg2_path, gpg2_script).expect("写入模拟 gpg2 失败");
+
+    let mut gpg2_perms = std::fs::metadata(&gpg2_path)
+        .expect("读取模拟 gpg2 元数据失败")
+        .permissions();
+    gpg2_perms.set_mode(0o755);
+    std::fs::set_permissions(&gpg2_path, gpg2_perms).expect("设置模拟 gpg2 权限失败");
+
+    let configured_keys = list_local_signing_keys(
+        Some(&gpg2_path.to_string_lossy()),
+        &[bin_dir.to_string_lossy().into_owned()],
+        "/nonexistent/spooky-ssh-add",
+        &[],
+        &cancel,
+    )
+    .await;
+
+    assert_eq!(configured_keys.len(), 1);
+    assert_eq!(
+        configured_keys[0].fingerprint,
+        "1111222233334444555566667777888899990000"
+    );
+
+    let fallback_gpg2_keys = list_local_signing_keys(
+        None,
+        &[gpg2_dir.to_string_lossy().into_owned()],
+        "/nonexistent/spooky-ssh-add",
+        &[],
+        &cancel,
+    )
+    .await;
+
+    assert_eq!(fallback_gpg2_keys.len(), 1);
+    assert_eq!(
+        fallback_gpg2_keys[0].fingerprint,
+        "1111222233334444555566667777888899990000"
+    );
+}
+
+/// 验证 `list_local_signing_keys` 与 `resolve_local_gpg` 共用最低版本校验与显式配置无回退语义。
+#[cfg(unix)]
+#[tokio::test]
+async fn list_local_signing_keys_matches_resolve_local_gpg_rules() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp_repo = TempGitRepo::new();
+    let dir1 = temp_repo.path().join("old-gpg-dir");
+    let dir2 = temp_repo.path().join("modern-gpg2-dir");
+    std::fs::create_dir_all(&dir1).expect("创建 dir1 失败");
+    std::fs::create_dir_all(&dir2).expect("创建 dir2 失败");
+
+    let old_gpg = dir1.join("gpg");
+    let modern_gpg2 = dir2.join("gpg2");
+
+    std::fs::write(
+        &old_gpg,
+        "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'gpg (GnuPG) 2.0.30'; exit 0; fi\nexit 0\n",
+    )
+    .expect("写入旧版 gpg 失败");
+
+    std::fs::write(
+        &modern_gpg2,
+        r#"#!/bin/sh
+if [ "$1" = "--version" ]; then
+    echo "gpg (GnuPG) 2.4.5"
+    exit 0
+fi
+cat <<'EOF'
+sec:u:255:22:9988776655443322:1700000000:::u:::scESC::::::23::0:
+fpr:::::::::1111222233334444555566667777888899990000:
+uid:u::::1700000000::ACTIVE::Modern <modern@example.com>:
+EOF
+"#,
+    )
+    .expect("写入新版 gpg2 失败");
+
+    for path in [&old_gpg, &modern_gpg2] {
+        let mut perms = std::fs::metadata(path).expect("读取权限失败").permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(path, perms).expect("设置权限失败");
+    }
+
+    let cancel = CancelToken::new();
+    let search_paths = vec![
+        dir1.to_string_lossy().into_owned(),
+        dir2.to_string_lossy().into_owned(),
+    ];
+
+    // 1. dir1/gpg 为 2.0.30（低于 2.1.0），须跳过并命中 dir2/gpg2（2.4.5）。
+    let auto_keys = list_local_signing_keys(
+        None,
+        &search_paths,
+        "/nonexistent/spooky-ssh-add",
+        &[],
+        &cancel,
+    )
+    .await;
+    assert_eq!(
+        auto_keys.len(),
+        1,
+        "expected skipping 2.0.30 dir1/gpg and listing dir2/gpg2 key"
+    );
+    assert_eq!(
+        auto_keys[0].fingerprint,
+        "1111222233334444555566667777888899990000"
+    );
+
+    // 2. 显式配置无效路径时严禁静默回退到 dir2/gpg2，应返回空 OpenPGP 列表。
+    let invalid_keys = list_local_signing_keys(
+        Some("/nonexistent/gpg"),
+        &[dir2.to_string_lossy().into_owned()],
+        "/nonexistent/spooky-ssh-add",
+        &[],
+        &cancel,
+    )
+    .await;
+    assert!(
+        invalid_keys.is_empty(),
+        "invalid configured gpg program must not silently fall back to search_paths"
+    );
 }
 
 /// 验证 `parse_lfs_pointer` 对有效与无效 Git LFS v1 指针字节的严格校验。

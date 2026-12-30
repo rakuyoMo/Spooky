@@ -12,7 +12,7 @@ use spooky_core::configuration::{
     SigningFormat, global_config_file_path, parse_config_boolean, parse_config_entries,
     parse_config_records_raw, parse_global_git_configuration, parse_lfs_patterns,
     parse_rule_patterns, read_global_git_configuration, read_repository_settings,
-    set_global_git_configuration, set_local_config,
+    set_global_git_configuration, set_local_config, set_local_configs,
 };
 use spooky_core::files::RepositoryFileError;
 use spooky_core::git::{GitExecutionError, GitRunner};
@@ -94,6 +94,12 @@ pub struct FfiGlobalGitConfiguration {
     /// `gpg.program`；未配置时 Git 在 `PATH` 中查找 gpg。
     pub gpg_program: Option<String>,
 
+    /// `gpg.openpgp.program`；未配置时为 `None`。
+    pub gpg_openpgp_program: Option<String>,
+
+    /// 生效的 OpenPGP 签名程序：按配置出现顺序取 `gpg.program` 与 `gpg.openpgp.program` 末项覆盖值，空值或纯空白清除生效值。
+    pub effective_gpg_program: Option<String>,
+
     /// `gpg.ssh.program`；未配置时 Git 使用 ssh-keygen。
     pub ssh_program: Option<String>,
 
@@ -110,6 +116,8 @@ impl From<GlobalGitConfiguration> for FfiGlobalGitConfiguration {
             signing_format: config.signing_format.map(Into::into),
             signs_commits: config.signs_commits,
             gpg_program: config.gpg_program,
+            gpg_openpgp_program: config.gpg_openpgp_program,
+            effective_gpg_program: config.effective_gpg_program,
             ssh_program: config.ssh_program,
             allowed_signers_file: config.allowed_signers_file,
         }
@@ -455,6 +463,25 @@ pub async fn config_set_local(
 
     run_config_task(runner.inner().clone(), move |core_runner| async move {
         set_local_config(&core_runner, &key, value.as_deref(), cancel).await
+    })
+    .await
+}
+
+/// 在同一写事务中批量写入或删除仓库本地配置项；中途失败时自动回滚先前改写的键。
+#[uniffi::export]
+pub async fn config_set_local_entries(
+    runner: Arc<FfiGitRunner>,
+    entries: Vec<FfiConfigEntry>,
+    cancel_token: Arc<FfiCancelToken>,
+) -> Result<(), FfiConfigurationError> {
+    let pairs: Vec<(String, Option<String>)> = entries
+        .into_iter()
+        .map(|entry| (entry.key, entry.value))
+        .collect();
+    let cancel = cancel_token.inner();
+
+    run_config_task(runner.inner().clone(), move |core_runner| async move {
+        set_local_configs(&core_runner, &pairs, cancel).await
     })
     .await
 }

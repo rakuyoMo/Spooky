@@ -13,6 +13,7 @@ use crate::configuration::records::{
 use crate::files::{PathInspection, RepositoryFiles};
 use crate::foundation::crypto::sha256;
 use crate::git::{GitExecutionOptions, GitRunner};
+use crate::process::platform::resolve_executable_in_dirs;
 use crate::process::{
     DEFAULT_CANCELLATION_GRACE_MS, DEFAULT_STDERR_LIMIT, DEFAULT_STDOUT_LIMIT, EnvOverride,
     LocalProcessRequest, OutputMode, ProcessEnvironment, ProcessFailureKind, ProcessStdin,
@@ -481,7 +482,7 @@ pub fn parse_commit_configuration(
     })
 }
 
-/// 改写当前仓库本地配置的提交人身份；带签名密钥时同时写入密钥与推导出的签名格式。
+/// 改写当前仓库本地配置的提交人身份；带签名密钥时在同一写事务中写入密钥与推导出的签名格式并在异常时回滚。
 pub async fn apply_identity(
     runner: &GitRunner,
     name: &str,
@@ -490,102 +491,69 @@ pub async fn apply_identity(
     cancel: CancelToken,
 ) -> Result<(), WorkingCopyServiceError> {
     let mut entries = vec![
-        ("user.name".to_owned(), name.to_owned()),
-        ("user.email".to_owned(), email.to_owned()),
+        ("user.name".to_owned(), Some(name.to_owned())),
+        ("user.email".to_owned(), Some(email.to_owned())),
     ];
 
     if let Some(key) = signing_key {
-        entries.push(("user.signingkey".to_owned(), key.to_owned()));
+        entries.push(("user.signingkey".to_owned(), Some(key.to_owned())));
         entries.push((
             "gpg.format".to_owned(),
-            SigningFormat::infer_from_key(key).as_str().to_owned(),
+            Some(SigningFormat::infer_from_key(key).as_str().to_owned()),
         ));
     }
 
-    runner
-        .write_transaction(cancel.clone(), |scoped| async move {
-            for (key, value) in entries {
-                let args = vec![
-                    "config".to_owned(),
-                    "--local".to_owned(),
-                    "--replace-all".to_owned(),
-                    "--".to_owned(),
-                    key,
-                    value,
-                ];
-
-                scoped.run(&args, None, cancel.clone()).await?;
-            }
-
-            Ok(())
-        })
-        .await?;
+    crate::configuration::batch::apply_config_batch(
+        runner,
+        crate::configuration::batch::ConfigScope::Local,
+        &entries,
+        cancel,
+    )
+    .await?;
 
     Ok(())
 }
 
-/// 把提交人姓名与邮箱写进仓库所在机器上当前用户的全局 Git 配置。
+/// 把提交人姓名与邮箱写进仓库所在机器上当前用户的全局 Git 配置；中途失败时自动回滚。
 pub async fn apply_global_identity(
     runner: &GitRunner,
     name: &str,
     email: &str,
     cancel: CancelToken,
 ) -> Result<(), WorkingCopyServiceError> {
-    let entries = vec![
-        ("user.name".to_owned(), name.to_owned()),
-        ("user.email".to_owned(), email.to_owned()),
+    let entries = [
+        ("user.name".to_owned(), Some(name.to_owned())),
+        ("user.email".to_owned(), Some(email.to_owned())),
     ];
 
-    runner
-        .write_transaction(cancel.clone(), |scoped| async move {
-            for (key, value) in entries {
-                let args = vec![
-                    "config".to_owned(),
-                    "--global".to_owned(),
-                    "--replace-all".to_owned(),
-                    "--".to_owned(),
-                    key,
-                    value,
-                ];
-
-                scoped.run(&args, None, cancel.clone()).await?;
-            }
-
-            Ok(())
-        })
-        .await?;
+    crate::configuration::batch::apply_config_batch(
+        runner,
+        crate::configuration::batch::ConfigScope::Global,
+        &entries,
+        cancel,
+    )
+    .await?;
 
     Ok(())
 }
 
-/// 删除仓库本地配置里的提交人姓名与邮箱，签名配置保持不变；键不存在时按已删除处理。
+/// 删除仓库本地配置里的提交人姓名与邮箱，签名配置保持不变；键不存在时按已删除处理，中途失败时自动回滚。
 pub async fn clear_identity(
     runner: &GitRunner,
     cancel: CancelToken,
 ) -> Result<(), WorkingCopyServiceError> {
-    runner
-        .write_transaction(cancel.clone(), |scoped| async move {
-            let options = GitExecutionOptions {
-                accepted_exit_codes: vec![0, 5],
-                ..GitExecutionOptions::default()
-            };
+    let entries = [
+        ("user.name".to_owned(), None),
+        ("user.email".to_owned(), None),
+    ];
 
-            for key in ["user.name", "user.email"] {
-                let args = vec![
-                    "config".to_owned(),
-                    "--local".to_owned(),
-                    "--unset-all".to_owned(),
-                    key.to_owned(),
-                ];
-
-                scoped
-                    .execute(&args, None, &options, None, cancel.clone())
-                    .await?;
-            }
-
-            Ok(())
-        })
-        .await?;
+    crate::configuration::batch::apply_config_batch(
+        runner,
+        crate::configuration::batch::ConfigScope::Local,
+        &entries,
+        cancel,
+    )
+    .await?;
 
     Ok(())
 }
@@ -693,6 +661,7 @@ pub fn parse_agent_keys(data: &[u8]) -> Vec<SigningKey> {
 
 /// 并发列出本机可用的签名密钥：OpenPGP 私钥在前、SSH agent 密钥在后，缺失或失败的一类返回空数组。
 pub async fn list_local_signing_keys(
+    configured_gpg_program: Option<&str>,
     gpg_search_paths: &[String],
     ssh_add_executable: &str,
     ssh_env_overrides: &[(String, String)],
@@ -703,7 +672,7 @@ pub async fn list_local_signing_keys(
     }
 
     let (open_pgp, ssh) = tokio::join!(
-        read_local_gpg_keys(gpg_search_paths, cancel),
+        read_local_gpg_keys(configured_gpg_program, gpg_search_paths, cancel),
         read_local_ssh_keys(ssh_add_executable, ssh_env_overrides, cancel)
     );
 
@@ -739,18 +708,18 @@ pub fn parse_gpg_version(output: &[u8]) -> Option<GnuPgVersion> {
     })
 }
 
-/// 检查本机程序是否可执行并读取其 GnuPG 版本号；不可执行或不是 GnuPG 时返回 `None`。
+/// 检查本机程序是否可执行并读取其 GnuPG 版本号；不可执行、裸命令名或不是 GnuPG 时返回 `None`。
 pub async fn gnu_pg_version(program: &str, cancel: &CancelToken) -> Option<GnuPgVersion> {
     if program.is_empty() || cancel.is_cancelled() {
         return None;
     }
 
-    if !is_executable_program(Path::new(program)) {
-        return None;
-    }
+    let pathext = std::env::var("PATHEXT").ok();
+    let resolved = resolve_executable_in_dirs(program, &[], pathext.as_deref())?;
+    let executable = resolved.to_string_lossy().into_owned();
 
     let request = LocalProcessRequest {
-        executable: program.to_owned(),
+        executable,
         arguments: vec!["--version".to_owned()],
         working_directory: None,
         environment: ProcessEnvironment::default(),
@@ -1119,9 +1088,15 @@ fn finalize_image_side(
     }
 }
 
-/// 在查找目录里定位本机可执行的 `gpg` 并读取签名私钥。
-async fn read_local_gpg_keys(gpg_search_paths: &[String], cancel: &CancelToken) -> Vec<SigningKey> {
-    let Some(program) = find_gpg_executable(gpg_search_paths) else {
+/// 与 `resolve_local_gpg` 共用解析与最低版本规则，仅在存在可用本机 GPG 程序时列出签名私钥。
+async fn read_local_gpg_keys(
+    configured_gpg_program: Option<&str>,
+    gpg_search_paths: &[String],
+    cancel: &CancelToken,
+) -> Vec<SigningKey> {
+    let super::gpg::LocalGpgAvailability::Available { program, .. } =
+        super::gpg::resolve_local_gpg(configured_gpg_program, gpg_search_paths, cancel).await
+    else {
         return Vec::new();
     };
 
@@ -1136,7 +1111,7 @@ async fn read_local_gpg_keys(gpg_search_paths: &[String], cancel: &CancelToken) 
     ];
 
     let request = LocalProcessRequest {
-        executable: program.to_string_lossy().into_owned(),
+        executable: program,
         arguments,
         working_directory: None,
         environment: ProcessEnvironment::default(),
@@ -1205,68 +1180,6 @@ async fn read_local_ssh_keys(
     }
 
     parse_agent_keys(&result.stdout)
-}
-
-/// 跨平台依次在目录列表中查找可执行的 `gpg`（Windows 支持 `gpg.exe`）。
-fn find_gpg_executable(search_paths: &[String]) -> Option<PathBuf> {
-    for directory in search_paths {
-        if directory.is_empty() {
-            continue;
-        }
-
-        let dir_path = Path::new(directory);
-
-        #[cfg(windows)]
-        let candidates = [dir_path.join("gpg.exe"), dir_path.join("gpg")];
-
-        #[cfg(not(windows))]
-        let candidates = [dir_path.join("gpg")];
-
-        for candidate in candidates {
-            if is_executable_program(&candidate) {
-                return Some(candidate);
-            }
-        }
-    }
-
-    None
-}
-
-/// 跨平台检查路径是否为可执行普通文件。
-fn is_executable_program(path: &Path) -> bool {
-    let Ok(metadata) = std::fs::metadata(path) else {
-        return false;
-    };
-
-    if !metadata.is_file() {
-        return false;
-    }
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-
-        (metadata.permissions().mode() & 0o111) != 0
-    }
-
-    #[cfg(windows)]
-    {
-        let Some(extension) = path.extension().and_then(|ext| ext.to_str()) else {
-            return false;
-        };
-
-        let pathext = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_owned());
-
-        pathext.split(';').any(|item| {
-            let trimmed = item.trim().trim_start_matches('.');
-            !trimmed.is_empty() && trimmed.eq_ignore_ascii_case(extension)
-        })
-    }
-
-    #[cfg(not(any(unix, windows)))]
-    {
-        true
-    }
 }
 
 /// 拆出字面 SSH 公钥的类型与 Base64 内容，并核对公钥开头的嵌入类型名。

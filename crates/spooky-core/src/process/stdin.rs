@@ -43,6 +43,15 @@ pub(crate) fn prepare_stdin(stdin: &ProcessStdin) -> std::io::Result<PreparedStd
                 stdio: Stdio::from(file),
             })
         }
+
+        ProcessStdin::PipedSecret(secret) if secret.is_empty() => Ok(PreparedStdin {
+            stdio: Stdio::null(),
+        }),
+
+        // 敏感输入仅通过匿名内存管道送入子进程，绝不落盘。
+        ProcessStdin::PipedSecret(_) => Ok(PreparedStdin {
+            stdio: Stdio::piped(),
+        }),
     }
 }
 

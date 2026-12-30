@@ -15,7 +15,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::callback::{CallbackCore, WireResponse};
-use crate::foundation::RawDeflateInflater;
+use crate::foundation::{RawDeflateInflater, SecretBytes};
 use crate::process::platform::{
     current_platform, effective_env_value, is_valid_env_name, resolve_executable,
 };
@@ -62,7 +62,7 @@ const COMPRESSION_ROUND_TRIP_THRESHOLD: Duration = Duration::from_millis(3);
 const LOW_PRIORITY_BATCH_LIMIT: usize = 16;
 
 /// 经复用通道执行远端命令时提供的标准输入来源。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum SshStdin {
     /// 不提供标准输入，远端命令读取空设备。
     None,
@@ -70,8 +70,25 @@ pub enum SshStdin {
     /// 内存字节切片，未超内联上限时随 `EXEC_START` 一并发送，否则自动切换流式传输。
     Bytes(Vec<u8>),
 
+    /// 敏感内存字节，内联或流式帧编码并在写出或释放后自动擦零，且 `Debug` 输出脱敏。
+    SecretBytes(SecretBytes),
+
     /// 本机文件路径，通过滑动窗口流式分块发送至远端。
     FilePath(PathBuf),
+}
+
+impl fmt::Debug for SshStdin {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::None => formatter.write_str("None"),
+
+            Self::Bytes(bytes) => formatter.debug_tuple("Bytes").field(bytes).finish(),
+
+            Self::SecretBytes(_) => formatter.write_str("SecretBytes([REDACTED])"),
+
+            Self::FilePath(path) => formatter.debug_tuple("FilePath").field(path).finish(),
+        }
+    }
 }
 
 /// 通道命令的实时输出接收回调接口。
@@ -330,6 +347,25 @@ struct RequestEntry {
     stdin_credit: Arc<StdinCredit>,
 }
 
+/// 待写出至 SSH 通道的协议帧载荷，敏感帧在写出或丢弃时自动擦零。
+enum FrameBytes {
+    /// 普通非敏感协议帧。
+    Plain(Vec<u8>),
+
+    /// 包含敏感输入的协议帧，释放时自动以 `write_volatile` 擦零。
+    Secret(SecretBytes),
+}
+
+impl FrameBytes {
+    /// 返回完整已编码协议帧的只读字节切片。
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Plain(bytes) => bytes,
+            Self::Secret(secret) => secret.as_slice(),
+        }
+    }
+}
+
 /// 高优先级控制帧写入指令（严格优先于流式标准输入数据帧）。
 enum HighPriorityWrite {
     /// 写出单个请求的 `EXEC_START` 帧。
@@ -338,7 +374,7 @@ enum HighPriorityWrite {
         id: u32,
 
         /// 已编码的完整帧字节。
-        frame: Vec<u8>,
+        frame: FrameBytes,
     },
 
     /// 写出控制帧（`ABORT` / `PROBE` / `CANCEL` / `CALLBACK_RESP`）。
@@ -353,7 +389,7 @@ enum LowPriorityWrite {
         id: u32,
 
         /// 已编码的完整帧字节。
-        frame: Vec<u8>,
+        frame: FrameBytes,
     },
 
     /// 写出 `STDIN_EOF` 帧。
@@ -1419,9 +1455,15 @@ impl SshChannel {
             }
         };
 
-        let (inline_bytes, stream_source) = match prepared_stdin {
-            PreparedStdin::Inline(bytes) => (bytes, None),
-            PreparedStdin::Streamed(source) => (Vec::new(), Some(source)),
+        enum InlineInput {
+            Plain(Vec<u8>),
+            Secret(SecretBytes),
+        }
+
+        let (inline_input, stream_source) = match prepared_stdin {
+            PreparedStdin::Inline(bytes) => (InlineInput::Plain(bytes), None),
+            PreparedStdin::InlineSecret(secret) => (InlineInput::Secret(secret), None),
+            PreparedStdin::Streamed(source) => (InlineInput::Plain(Vec::new()), Some(source)),
         };
 
         let stream_stdin = stream_source.is_some();
@@ -1459,14 +1501,30 @@ impl SshChannel {
             };
         };
 
-        let exec_frame = encode_exec_start(
-            request_id,
-            arguments,
-            &inline_bytes,
-            compresses_output,
-            stream_stdin,
-            flow_control_stdout,
-        );
+        // 敏感输入编码为受保护的 `SecretBytes` 帧后立即释放源缓冲，写出或放弃时再自动擦零帧缓冲。
+        let exec_frame = match inline_input {
+            InlineInput::Plain(bytes) => FrameBytes::Plain(encode_exec_start(
+                request_id,
+                arguments,
+                &bytes,
+                compresses_output,
+                stream_stdin,
+                flow_control_stdout,
+            )),
+
+            InlineInput::Secret(secret) => {
+                let frame = encode_exec_start(
+                    request_id,
+                    arguments,
+                    secret.as_slice(),
+                    compresses_output,
+                    stream_stdin,
+                    flow_control_stdout,
+                );
+                drop(secret);
+                FrameBytes::Secret(SecretBytes::new(frame))
+            }
+        };
 
         if self
             .inner
@@ -1835,10 +1893,13 @@ pub(crate) fn compresses_output(
     }
 }
 
-/// 预先准备好的标准输入形态：内联字节或流式数据源。
+/// 预先准备好的标准输入形态：内联字节、内联敏感字节或流式数据源。
 enum PreparedStdin {
     /// 随 `EXEC_START` 内联发出的字节切片。
     Inline(Vec<u8>),
+
+    /// 随 `EXEC_START` 内联发出的敏感字节容器。
+    InlineSecret(SecretBytes),
 
     /// 需要通过滑动窗口流式写出的数据源。
     Streamed(StreamStdinSource),
@@ -1848,6 +1909,9 @@ enum PreparedStdin {
 enum StreamStdinSource {
     /// 超过内联限制的内存字节数组。
     Bytes(Vec<u8>),
+
+    /// 超过内联限制的敏感字节容器。
+    SecretBytes(SecretBytes),
 
     /// 已打开的只读本机文件句柄。
     File(std::fs::File),
@@ -1867,6 +1931,16 @@ async fn prepare_channel_stdin(
                 Ok(PreparedStdin::Inline(bytes))
             } else {
                 Ok(PreparedStdin::Streamed(StreamStdinSource::Bytes(bytes)))
+            }
+        }
+
+        SshStdin::SecretBytes(secret) => {
+            if exec_start_size(arguments, secret.len()) <= FRAME_INLINE_REQUEST_LIMIT {
+                Ok(PreparedStdin::InlineSecret(secret))
+            } else {
+                Ok(PreparedStdin::Streamed(StreamStdinSource::SecretBytes(
+                    secret,
+                )))
             }
         }
 
@@ -1923,7 +1997,27 @@ async fn stream_stdin_task(
                 if low_tx
                     .send(LowPriorityWrite::StdinData {
                         id: request_id,
-                        frame: encode_stdin_data(request_id, chunk),
+                        frame: FrameBytes::Plain(encode_stdin_data(request_id, chunk)),
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        }
+
+        StreamStdinSource::SecretBytes(secret) => {
+            for chunk in secret.as_slice().chunks(FRAME_CHUNK_LIMIT) {
+                if !credit.wait_consume(chunk.len()).await {
+                    return;
+                }
+
+                let frame = SecretBytes::new(encode_stdin_data(request_id, chunk));
+
+                if low_tx
+                    .send(LowPriorityWrite::StdinData {
+                        id: request_id,
+                        frame: FrameBytes::Secret(frame),
                     })
                     .is_err()
                 {
@@ -1962,7 +2056,10 @@ async fn stream_stdin_task(
                         if low_tx
                             .send(LowPriorityWrite::StdinData {
                                 id: request_id,
-                                frame: encode_stdin_data(request_id, &buffer[..count]),
+                                frame: FrameBytes::Plain(encode_stdin_data(
+                                    request_id,
+                                    &buffer[..count],
+                                )),
                             })
                             .is_err()
                         {
@@ -2605,7 +2702,8 @@ async fn write_high_item(
                 return true;
             }
 
-            let write_ok = stdin.write_all(&frame).await.is_ok();
+            let write_ok = stdin.write_all(frame.as_slice()).await.is_ok();
+            drop(frame);
 
             let finished = {
                 let mut guard = lock_mutex(&inner.state);
@@ -2654,7 +2752,7 @@ async fn write_low_item(
 ) -> bool {
     let (id, frame) = match item {
         LowPriorityWrite::StdinData { id, frame } => (id, frame),
-        LowPriorityWrite::StdinEof { id, frame } => (id, frame),
+        LowPriorityWrite::StdinEof { id, frame } => (id, FrameBytes::Plain(frame)),
     };
 
     let still_active = {
@@ -2666,7 +2764,9 @@ async fn write_low_item(
         return true;
     }
 
-    stdin.write_all(&frame).await.is_ok()
+    let ok = stdin.write_all(frame.as_slice()).await.is_ok();
+    drop(frame);
+    ok
 }
 
 /// 独立读取通道标准输出流：消费前导并在 `:channel` 后立即转入 v3 帧解码器。
@@ -3274,4 +3374,51 @@ fn lock_mutex<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[cfg(test)]
+mod secret_stdin_tests {
+    use super::*;
+    use crate::runtime::runtime;
+
+    #[test]
+    fn ssh_stdin_secret_bytes_redacts_debug_and_routes_inline_or_streamed() {
+        let small = SecretBytes::from_string("remote-passphrase".to_owned());
+        let stdin = SshStdin::SecretBytes(small.clone());
+        let debug_text = format!("{stdin:?}");
+
+        assert_eq!(debug_text, "SecretBytes([REDACTED])");
+        assert!(!debug_text.contains("remote-passphrase"));
+
+        let args = vec!["import-gpg-key".to_owned()];
+
+        let inline_prepared = runtime()
+            .block_on(prepare_channel_stdin(&args, stdin, &args))
+            .expect("inline secret stdin should prepare");
+
+        match inline_prepared {
+            PreparedStdin::InlineSecret(secret) => {
+                assert_eq!(secret.as_slice(), small.as_slice());
+            }
+
+            _ => panic!("expected InlineSecret for small payload"),
+        }
+
+        let oversized = SecretBytes::new(vec![0x5A; FRAME_INLINE_REQUEST_LIMIT + 128]);
+        let streamed_prepared = runtime()
+            .block_on(prepare_channel_stdin(
+                &args,
+                SshStdin::SecretBytes(oversized),
+                &args,
+            ))
+            .expect("streamed secret stdin should prepare");
+
+        match streamed_prepared {
+            PreparedStdin::Streamed(StreamStdinSource::SecretBytes(secret)) => {
+                assert_eq!(secret.len(), FRAME_INLINE_REQUEST_LIMIT + 128);
+            }
+
+            _ => panic!("expected Streamed(SecretBytes) for oversized payload"),
+        }
+    }
 }

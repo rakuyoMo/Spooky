@@ -8,6 +8,7 @@ use crate::git::{GitExecutionOptions, GitLocation, GitRunner};
 use crate::runtime::CancelToken;
 
 use super::ConfigurationError;
+use super::batch::{ConfigScope, apply_config_batch};
 use super::records::{config_non_empty, parse_config_boolean, parse_config_records_matching};
 
 /// 读取仓库本地设置时传入 `--get-regexp` 的键名正则（匹配 Git 规范化后的小写键）。
@@ -174,32 +175,17 @@ pub async fn set_local_config(
     value: Option<&str>,
     cancel: CancelToken,
 ) -> Result<(), ConfigurationError> {
-    let Some(val) = value else {
-        let args = vec![
-            "config".to_owned(),
-            "--local".to_owned(),
-            "--unset".to_owned(),
-            key.to_owned(),
-        ];
+    let entries = [(key.to_owned(), value.map(str::to_owned))];
+    set_local_configs(runner, &entries, cancel).await
+}
 
-        // 键尚未配置时 `git config --unset` 返回退出码 5。
-        let options = GitExecutionOptions {
-            accepted_exit_codes: vec![0, 5],
-            ..GitExecutionOptions::default()
-        };
-
-        runner.execute(&args, None, &options, None, cancel).await?;
-        return Ok(());
-    };
-
-    let args = vec![
-        "config".to_owned(),
-        "--local".to_owned(),
-        key.to_owned(),
-        val.to_owned(),
-    ];
-
-    runner.run(&args, None, cancel).await?;
+/// 在同一写事务锁中依次写入或清除一组仓库本地配置项；中途任一项失败时自动回滚已改写的键。
+pub async fn set_local_configs(
+    runner: &GitRunner,
+    entries: &[(String, Option<String>)],
+    cancel: CancelToken,
+) -> Result<(), ConfigurationError> {
+    apply_config_batch(runner, ConfigScope::Local, entries, cancel).await?;
     Ok(())
 }
 
