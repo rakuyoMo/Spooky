@@ -21,7 +21,7 @@ Spooky 預設用 `/usr/bin/git`。想換成別的 Git，開啟 :ui[app.name > se
 
 1. 開啟 GitHub 上的 [Spooky 發行頁面](https://github.com/rakuyoMo/Spooky/releases)。
 2. 找到與你的 macOS 相容的最新版本。有相容的穩定版時，優先選穩定版。標著 **Pre-release** 的是公測版與內測版。
-3. 依你的 Mac 晶片下載對應的 zip 檔：Apple 晶片選 `Spooky-<版本號碼>-arm64.zip`，Intel 晶片選 `Spooky-<版本號碼>-x86_64.zip`。
+3. 依你的 Mac 晶片下載對應的 zip 檔：Apple 晶片選 `Spooky-<版本號碼>-arm64.zip`，Intel 處理器選 `Spooky-<版本號碼>-x86_64.zip`。
 4. 按兩下下載的 zip 檔，把它解壓縮。
 5. 把 Spooky 拖進 **應用程式** 資料夾。
 

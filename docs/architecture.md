@@ -449,7 +449,7 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
   - 程序的输入输出接空设备，不等它退出：它可能就是终端本身；只有起不来时才报错
   - 只启动时先在发起操作的窗口上挂 `TerminalLaunchNotice`，给出要粘贴的目录路径或 SSH 命令与复制按钮，选打开后才启动 App
 - 诊断报告与崩溃报告离开本机前经 `DiagnosticRedactor` 脱敏（由 Rust `foundation::redactor` 实现，依次脱敏 URL 口令、`gh[pousr]_*` / `glpat-*` 令牌、邮箱、IPv4、显式传入的 `home`、macOS `/Users/<user>` / Linux `/home/<user>` / Windows `C:\Users\<user>` 用户目录与长度不少于 3 的词边界用户名，核心层不隐式直读宿主机环境）；崩溃报告只打开预填的 GitHub 新问题页，由用户自己提交
-- `UpdateController` 按 Settings → Updates 的通道接收更新清单里的条目，只接受 EdDSA 签名的清单与更新包；`swift run` 时更新器不启动
+- `UpdateController` 按当前编译架构从 `SUFeedURL` 的父目录派生对应更新清单（`arm64` 读 `appcast.xml`，`x86_64` 读 `appcast-x86_64.xml`），再按 Settings → Updates 的通道接收条目，只接受 EdDSA 签名的清单与更新包；`swift run` 时更新器不启动
 
 ## 仓库窗口的版式
 
