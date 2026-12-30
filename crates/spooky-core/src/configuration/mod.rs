@@ -7,6 +7,7 @@ use std::fmt;
 use crate::files::RepositoryFileError;
 use crate::git::GitExecutionError;
 
+pub(crate) mod batch;
 pub mod global;
 pub mod records;
 pub mod repository_settings;
@@ -19,13 +20,13 @@ pub use global::{
     parse_global_git_configuration, read_global_git_configuration, set_global_git_configuration,
 };
 pub use records::{
-    config_non_empty, parse_config_boolean, parse_config_entries, parse_config_records_matching,
-    parse_config_records_raw,
+    config_non_empty, config_trimmed_non_empty, parse_config_boolean, parse_config_entries,
+    parse_config_records_matching, parse_config_records_raw,
 };
 pub use repository_settings::{
     REPOSITORY_SETTINGS_PATTERN, RepositorySettings, RuleFile, parse_lfs_patterns,
     parse_repository_settings_config, parse_rule_patterns, read_repository_settings,
-    set_local_config,
+    set_local_config, set_local_configs,
 };
 
 /// 配置读取、解析与写入服务的统一错误类型。

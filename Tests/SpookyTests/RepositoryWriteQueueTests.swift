@@ -272,7 +272,10 @@ extension RepositoryWriteQueueTests {
             location: location,
             session: nil,
             operation: .custom("Waiting"),
-            withdraw: { withdrawn = true }
+            withdraw: { reason in
+                #expect(reason == .closed)
+                withdrawn = true
+            }
         ) { _ in
             Issue.record("退出后不执行")
             return true
@@ -312,13 +315,19 @@ extension RepositoryWriteQueueTests {
             { _, _ in await order.append("skipped") },
             operation: .custom("Skipped"),
             available: { _ in false },
-            withdrawn: { withdrawn.append("Skipped") }
+            withdrawn: { reason in
+                #expect(reason == .changed)
+                withdrawn.append("Skipped")
+            }
         )
 
         session.performGit(
             { _, _ in await order.append("cancelled") },
             operation: .custom("Cancelled"),
-            withdrawn: { withdrawn.append("Cancelled") }
+            withdrawn: { reason in
+                #expect(reason == .user)
+                withdrawn.append("Cancelled")
+            }
         )
 
         session.performGit({ _, _ in await order.append("next") }, operation: .custom("Next"))

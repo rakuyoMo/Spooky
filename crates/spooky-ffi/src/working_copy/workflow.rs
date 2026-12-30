@@ -2,7 +2,10 @@
 
 use std::sync::Arc;
 
-use spooky_core::working_copy::{self, DiffImageRequest, OperationProgress, StatusEntry};
+use spooky_core::foundation::SecretBytes;
+use spooky_core::working_copy::{
+    self, CreateGpgKeyRequest, DiffImageRequest, OperationProgress, StatusEntry,
+};
 
 use crate::git::FfiGitRunner;
 use crate::runtime::FfiCancelToken;
@@ -10,9 +13,10 @@ use crate::ssh::FfiKeyValue;
 
 use super::{
     FfiCommitConfiguration, FfiConflictContents, FfiConflictVersion, FfiDiffImageContents,
-    FfiDiffImageRequest, FfiGnuPgVersion, FfiOperationProgress, FfiRepositoryOperationState,
-    FfiSigningKey, FfiStateFileEntry, FfiStatusEntry, FfiWorkingCopyContext,
-    FfiWorkingCopyServiceError, run_working_copy_task, state_files_map,
+    FfiDiffImageRequest, FfiGnuPgVersion, FfiGpgKeyAlgorithm, FfiGpgKeyError, FfiGpgKeyExpiration,
+    FfiLocalGpgAvailability, FfiOperationProgress, FfiRepositoryOperationState, FfiSigningKey,
+    FfiStateFileEntry, FfiStatusEntry, FfiWorkingCopyContext, FfiWorkingCopyServiceError,
+    run_working_copy_task, state_files_map,
 };
 
 /// 批量读取仓库 Git 目录中的状态文件，按输入名称顺序返回读取条目。
@@ -317,6 +321,7 @@ pub async fn working_copy_clear_identity(
 /// 并发列出本机可用的签名密钥：OpenPGP 私钥在前、SSH agent 密钥在后。
 #[uniffi::export]
 pub async fn working_copy_list_local_signing_keys(
+    configured_gpg_program: Option<String>,
     gpg_search_paths: Vec<String>,
     ssh_add_executable: String,
     ssh_env_overrides: Vec<FfiKeyValue>,
@@ -328,6 +333,7 @@ pub async fn working_copy_list_local_signing_keys(
     // `list_local_signing_keys` 内部调用 Tokio 异步子进程与并发任务，需调度到共享 Tokio 运行时。
     spooky_core::runtime::spawn(async move {
         working_copy::list_local_signing_keys(
+            configured_gpg_program.as_deref(),
             &gpg_search_paths,
             &ssh_add_executable,
             &env_pairs,
@@ -340,6 +346,154 @@ pub async fn working_copy_list_local_signing_keys(
     })
     .await
     .unwrap_or_default()
+}
+
+/// 统一探测本机可用的 GPG 程序与版本；已配置 `gpg.program` 时仅校验该程序，否则按搜索目录依次查找 `gpg` 与 `gpg2`。
+#[uniffi::export]
+pub async fn working_copy_resolve_local_gpg(
+    configured_program: Option<String>,
+    search_paths: Vec<String>,
+    cancel_token: Arc<FfiCancelToken>,
+) -> FfiLocalGpgAvailability {
+    let token = cancel_token.inner();
+
+    spooky_core::runtime::spawn(async move {
+        working_copy::resolve_local_gpg(configured_program.as_deref(), &search_paths, &token)
+            .await
+            .into()
+    })
+    .await
+    .unwrap_or(FfiLocalGpgAvailability::NotFound)
+}
+
+/// 读取当前仓库生效的 `gpg.openpgp.program` 或 `gpg.program` 路径；未配置时返回 `None`。
+#[uniffi::export]
+pub async fn working_copy_effective_gpg_program(
+    runner: Arc<FfiGitRunner>,
+    cancel_token: Arc<FfiCancelToken>,
+) -> Result<Option<String>, FfiWorkingCopyServiceError> {
+    let token = cancel_token.inner();
+
+    run_working_copy_task(runner.inner().clone(), move |core| async move {
+        working_copy::effective_gpg_program(&core, token)
+            .await
+            .map_err(Into::into)
+    })
+    .await
+}
+
+/// 在本机 GPG 钥匙环中以纯内存批处理方式新建签名专用 GPG 密钥并返回其签名密钥记录。
+#[expect(
+    clippy::too_many_arguments,
+    reason = "显式透传表单字段、本机探测配置与取消令牌以对齐 UniFFI 扁平接口约定"
+)]
+#[uniffi::export]
+pub async fn working_copy_create_local_gpg_key(
+    name: String,
+    email: String,
+    passphrase: String,
+    algorithm: FfiGpgKeyAlgorithm,
+    expiration: FfiGpgKeyExpiration,
+    configured_program: Option<String>,
+    search_paths: Vec<String>,
+    cancel_token: Arc<FfiCancelToken>,
+) -> Result<FfiSigningKey, FfiGpgKeyError> {
+    // 入口即接管口令字节所有权，保证调度失败或提前取消时自动擦零。
+    let secret_passphrase = SecretBytes::from_string(passphrase);
+    let token = cancel_token.inner();
+
+    spooky_core::runtime::spawn(async move {
+        let request = CreateGpgKeyRequest {
+            name,
+            email,
+            passphrase: secret_passphrase,
+            algorithm: algorithm.into(),
+            expiration: expiration.into(),
+        };
+
+        working_copy::create_local_gpg_key(
+            request,
+            configured_program.as_deref(),
+            &search_paths,
+            &token,
+        )
+        .await
+        .map(Into::into)
+        .map_err(Into::into)
+    })
+    .await
+    .unwrap_or(Err(FfiGpgKeyError::GenerationFailed { exit_code: None }))
+}
+
+/// 预检远端服务器仓库生效的 GPG 程序是否可用且满足最低版本要求（`2.1.0`）。
+#[uniffi::export]
+pub async fn working_copy_check_remote_gpg(
+    runner: Arc<FfiGitRunner>,
+    cancel_token: Arc<FfiCancelToken>,
+) -> Result<FfiGnuPgVersion, FfiGpgKeyError> {
+    let core = runner.inner().clone();
+    let token = cancel_token.inner();
+
+    spooky_core::runtime::spawn(async move {
+        working_copy::check_remote_gpg(&core, token)
+            .await
+            .map(Into::into)
+            .map_err(Into::into)
+    })
+    .await
+    .unwrap_or(Err(FfiGpgKeyError::RemoteGpgUnavailable {
+        exit_code: None,
+    }))
+}
+
+/// 先预检远端 GPG，再从本机导出私钥并经加密 SSH 通道导入服务器与写入 `ultimate` 信任度。
+#[uniffi::export]
+pub async fn working_copy_import_local_gpg_key_to_remote(
+    runner: Arc<FfiGitRunner>,
+    fingerprint: String,
+    passphrase: String,
+    configured_local_program: Option<String>,
+    local_search_paths: Vec<String>,
+    cancel_token: Arc<FfiCancelToken>,
+) -> Result<(), FfiGpgKeyError> {
+    // 入口即接管口令字节所有权，保证调度失败或提前取消时自动擦零。
+    let secret_passphrase = SecretBytes::from_string(passphrase);
+    let core = runner.inner().clone();
+    let token = cancel_token.inner();
+
+    spooky_core::runtime::spawn(async move {
+        working_copy::import_gpg_key_to_remote(
+            &core,
+            &fingerprint,
+            secret_passphrase,
+            configured_local_program.as_deref(),
+            &local_search_paths,
+            token,
+        )
+        .await
+        .map_err(Into::into)
+    })
+    .await
+    .unwrap_or(Err(FfiGpgKeyError::RemoteImportFailed { exit_code: None }))
+}
+
+/// 仅对已导入远端服务器的指定指纹核对私钥并幂等写入 `ultimate` 信任度，不重新导出或重传私钥。
+#[uniffi::export]
+pub async fn working_copy_trust_remote_gpg_key(
+    runner: Arc<FfiGitRunner>,
+    fingerprint: String,
+    cancel_token: Arc<FfiCancelToken>,
+) -> Result<(), FfiGpgKeyError> {
+    let core = runner.inner().clone();
+    let token = cancel_token.inner();
+
+    spooky_core::runtime::spawn(async move {
+        working_copy::trust_remote_gpg_key(&core, &fingerprint, token)
+            .await
+            .map_err(Into::into)
+    })
+    .await
+    .unwrap_or(Err(FfiGpgKeyError::RemoteTrustFailed { exit_code: None }))
 }
 
 /// 由字面 SSH 公钥算出 `SHA256:` 指纹；不是字面公钥或无法解码时返回 `None`。

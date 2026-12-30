@@ -36,6 +36,18 @@ struct RepositoryGeneralSettings: View {
     @State
     private var keys: [SigningKey] = []
 
+    /// 本机 GPG 探测状态，决定菜单底部 “新建 GPG 密钥…” 项是否可用及提示文案。
+    @State
+    private var gpgAvailability = LocalGPGAvailability.notFound
+
+    /// 当前仓库创建与列举密钥所使用的本机 `gpg.program`（本机仓库取仓库生效配置，服务器仓库取本机全局配置）。
+    @State
+    private var localGPGProgram: String?
+
+    /// 刷新签名密钥与 GPG 可用性的代次计数器，用于丢弃仓库切换或并发触发产生的过期回写。
+    @State
+    private var signingRefreshGeneration: UInt64 = 0
+
     /// 两组设置依次排列。
     var body: some View {
         generalRows
@@ -112,7 +124,9 @@ extension RepositoryGeneralSettings {
         ) {
             signingKeyPicker
         }
-        .task { keys = await session.localSigningKeys() }
+        .task(id: session.repository) {
+            await reloadSigningState()
+        }
 
         RepositorySettingMenu(
             label: AppLocalization.text("repositorySettings.allowedSigners"),
@@ -138,7 +152,14 @@ extension RepositoryGeneralSettings {
             }
         )
 
-        return SigningKeyPopUp(keys: keys, unknown: unknown, selection: selection)
+        return SigningKeyPopUp(
+            keys: keys,
+            unknown: unknown,
+            selection: selection,
+            createAction: SigningKeyPopUp.CreateAction(availability: gpgAvailability) {
+                presentCreateGPGKey()
+            }
+        )
     }
 
     /// allowed signers 文件：不使用、找到的文件与配置里的其它文件，最后是选择文件。
@@ -245,6 +266,172 @@ extension RepositoryGeneralSettings {
                 setConfig(RepositorySettings.Key.allowedSignersFile, to: value)
             }
         }
+    }
+}
+
+// MARK: - GPG Key Creation
+
+extension RepositoryGeneralSettings {
+    /// 核对目标仓库未切换并等待单事务写入 `user.signingkey` 与 `gpg.format = openpgp` 真实落盘后返回写回结局。
+    ///
+    /// - Parameters:
+    ///   - key: 新建完成的 OpenPGP 签名密钥。
+    ///   - expectedRepository: 打开新建对话框时冻结的目标仓库位置。
+    ///   - session: 当前窗口的仓库会话。
+    /// - Returns: 配置写回处置结果；仓库切换不可重试，不可写、撤回或写入失败可重试。
+    static func applyCreatedSigningKey(
+        _ key: SigningKey,
+        expectedRepository: RepositoryLocation,
+        session: RepositorySession
+    ) async -> CreateGPGKeyDialog.FormState.ApplyResult {
+        await session.applySigningKey(key.value, expectedRepository: expectedRepository)
+    }
+
+    /// 核对目标仓库未切换后预检服务器 GPG 程序与最低版本。
+    static func checkRemoteGPG(
+        expectedRepository: RepositoryLocation,
+        session: RepositorySession
+    ) async throws -> GnuPGVersion {
+        guard session.repository == expectedRepository else {
+            throw GPGKeyCreationError.remoteUnavailable
+        }
+
+        return try await session.checkRemoteGPG()
+    }
+
+    /// 核对目标仓库未切换后将本机私钥导出并导入服务器。
+    static func importLocalGPGKeyToRemote(
+        fingerprint: String,
+        passphrase: String,
+        configuredLocalProgram: String?,
+        expectedRepository: RepositoryLocation,
+        session: RepositorySession
+    ) async throws {
+        guard session.repository == expectedRepository else {
+            throw GPGKeyCreationError.remoteUnavailable
+        }
+
+        try await session.importLocalGPGKeyToRemote(
+            fingerprint: fingerprint,
+            passphrase: passphrase,
+            configuredLocalProgram: configuredLocalProgram
+        )
+    }
+
+    /// 核对目标仓库未切换后仅为已导入服务器的 GPG 密钥补写 `ultimate` 信任度。
+    static func trustRemoteGPGKey(
+        fingerprint: String,
+        expectedRepository: RepositoryLocation,
+        session: RepositorySession
+    ) async throws {
+        guard session.repository == expectedRepository else {
+            throw GPGKeyCreationError.remoteUnavailable
+        }
+
+        try await session.trustRemoteGPGKey(fingerprint: fingerprint)
+    }
+
+    /// 按当前仓库类型解析本机 GPG 程序、探测可用性并刷新签名密钥列表；仓库切换、并发触发或取消时丢弃过期回写。
+    private func reloadSigningState() async {
+        signingRefreshGeneration &+= 1
+        let generation = signingRefreshGeneration
+        let expectedRepository = session.repository
+
+        let configuredProgram: String? =
+            if expectedRepository?.host == nil {
+                await session.effectiveGPGProgram()
+            } else {
+                await session.engine.hosts.localConfiguredGPGProgram()
+            }
+
+        guard
+            !Task.isCancelled,
+            generation == signingRefreshGeneration,
+            session.repository == expectedRepository
+        else {
+            return
+        }
+
+        async let loadedKeys = session.localSigningKeys(configuredProgram: configuredProgram)
+        async let availability = session.resolveLocalGPG(configuredProgram: configuredProgram)
+
+        let (resolvedKeys, resolvedAvailability) = await (loadedKeys, availability)
+
+        guard
+            !Task.isCancelled,
+            generation == signingRefreshGeneration,
+            session.repository == expectedRepository
+        else {
+            return
+        }
+
+        localGPGProgram = configuredProgram
+        keys = resolvedKeys
+        gpgAvailability = resolvedAvailability
+    }
+
+    /// 在仓库窗口上打开新建 GPG 密钥对话框，冻结当前仓库快照与本机生效的 OpenPGP 程序配置。
+    private func presentCreateGPGKey() {
+        guard let targetRepository = session.repository else {
+            return
+        }
+
+        let configuredProgram = localGPGProgram
+        let isServer = targetRepository.host != nil
+        let session = session
+
+        let operations: CreateGPGKeyDialog.FormState.Operations =
+            if isServer {
+                .server(
+                    checkRemoteGPG: {
+                        try await Self.checkRemoteGPG(expectedRepository: targetRepository, session: session)
+                    },
+                    createLocalKey: { request in
+                        try await session.createLocalGPGKey(request, configuredProgram: configuredProgram)
+                    },
+
+                    importToRemote: { fingerprint, passphrase in
+                        try await Self.importLocalGPGKeyToRemote(
+                            fingerprint: fingerprint,
+                            passphrase: passphrase,
+                            configuredLocalProgram: configuredProgram,
+                            expectedRepository: targetRepository,
+                            session: session
+                        )
+                    },
+                    trustRemoteKey: { fingerprint in
+                        try await Self.trustRemoteGPGKey(
+                            fingerprint: fingerprint,
+                            expectedRepository: targetRepository,
+                            session: session
+                        )
+                    }
+                )
+            } else {
+                .local { request in
+                    try await session.createLocalGPGKey(request, configuredProgram: configuredProgram)
+                }
+            }
+
+        CreateGPGKeyDialog.present(
+            name: summary.committer?.name ?? "",
+            email: summary.committer?.email ?? "",
+            repository: targetRepository,
+            operations: operations,
+            in: session.presentingWindow ?? NSApp.keyWindow,
+            onCreated: { key in
+                Task {
+                    await reloadSigningState()
+                }
+
+                return await Self.applyCreatedSigningKey(key, expectedRepository: targetRepository, session: session)
+            },
+            onCancelAfterLocalCreate: {
+                Task {
+                    await reloadSigningState()
+                }
+            }
+        )
     }
 }
 

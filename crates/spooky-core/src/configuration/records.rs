@@ -86,6 +86,15 @@ pub fn config_non_empty(value: Option<&Option<String>>) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// 去除首尾空白后将缺失或纯空白值统一视作未配置（`None`）。
+pub fn config_trimmed_non_empty(value: Option<&Option<String>>) -> Option<String> {
+    value
+        .and_then(|inner| inner.as_deref())
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+}
+
 /// 按首个 `\n` 字节拆分单条 NUL 记录的键与可选值。
 fn parse_single_record(record: &[u8]) -> ConfigEntry {
     match memchr::memchr(b'\n', record) {

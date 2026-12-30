@@ -46,8 +46,8 @@ final class RepositoryWrite {
     /// 轮到时的核对，与入口所用的 `can…` 规则相同，参数是提交它的会话；为 nil 时只核对仓库能否写入。
     private let available: (@MainActor (RepositorySession) -> Bool)?
 
-    /// 在队列里取消或轮到时没有执行时，撤回先显示的目标状态。
-    private let withdraw: (@MainActor () -> Void)?
+    /// 在队列里取消或轮到时没有执行时，按撤回原因撤回先显示的目标状态。
+    private let withdraw: (@MainActor (WriteQueueReason) -> Void)?
 
     /// 轮到时开始执行；返回是否已开始执行，为假时这一项正在询问用户，占着轮次等答复。
     private let start: (@MainActor (RepositoryWrite) -> Bool)?
@@ -79,7 +79,7 @@ final class RepositoryWrite {
         isBackground: Bool = false,
         touchesWorkingCopy: Bool = true,
         available: (@MainActor (RepositorySession) -> Bool)? = nil,
-        withdraw: (@MainActor () -> Void)? = nil,
+        withdraw: (@MainActor (WriteQueueReason) -> Void)? = nil,
         start: (@MainActor (RepositoryWrite) -> Bool)? = nil
     ) {
         self.location = location
@@ -116,7 +116,7 @@ final class RepositoryWrite {
             self.waiting = nil
         }
 
-        withdraw?()
+        withdraw?(reason)
     }
 }
 

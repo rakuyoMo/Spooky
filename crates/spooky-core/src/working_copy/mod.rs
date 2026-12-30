@@ -9,6 +9,7 @@ pub mod diff;
 pub mod diff_metadata;
 pub mod error;
 pub mod file_ops;
+pub mod gpg;
 pub mod inline_diff;
 pub mod operations;
 pub mod patch_preimage;
@@ -25,6 +26,9 @@ mod conflicts_tests;
 
 #[cfg(test)]
 mod file_ops_tests;
+
+#[cfg(test)]
+mod gpg_tests;
 
 #[cfg(test)]
 mod operations_tests;
@@ -57,6 +61,13 @@ pub use file_ops::{
     add_ignore_patterns, apply_patch, assumed_unchanged, binary_paths, delete, ignore_patterns,
     move_path, parse_binary_paths_eol, path_extension, remove_paths, restore_deleted,
     set_assume_unchanged, tracked_index_entries, untrack,
+};
+pub use gpg::{
+    CreateGpgKeyRequest, GpgInputErrorKind, GpgKeyAlgorithm, GpgKeyError, GpgKeyExpiration,
+    LocalGpgAvailability, ValidatedGpgKeyInput, build_gpg_batch_script, check_remote_gpg,
+    create_local_gpg_key, effective_gpg_program, encode_remote_import_payload,
+    export_local_gpg_secret_key, import_gpg_key_to_remote, parse_effective_gpg_program,
+    parse_key_created_fingerprint, resolve_local_gpg, trust_remote_gpg_key, validate_gpg_key_input,
 };
 pub use inline_diff::{
     InlineDiffHunkLine, InlineDiffToken, MAXIMUM_CHANGED_RATIO, MAXIMUM_LENGTH, Utf16Range,

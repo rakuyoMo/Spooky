@@ -143,8 +143,11 @@ struct GitSigningRows: View {
         } message: { notice in
             Text(notice.message)
         }
-        .task(id: model.configuration.gpgProgram) {
+        .task(id: model.configuration.effectiveGPGProgram) {
             onePasswordSigner = SigningPrograms.onePasswordSigner
+
+            async let availability: Void = model.reloadGPGAvailability()
+            async let keysRefresh: Void = model.reloadKeys()
 
             // 菜单只列满足最低版本的 GnuPG
             var supported: [String] = []
@@ -153,25 +156,45 @@ struct GitSigningRows: View {
                 supported.append(program)
             }
 
+            let resolvedNotice = await Self.gpgNotice(for: model.configuration.effectiveGPGProgram)
+            _ = await (availability, keysRefresh)
+
+            guard !Task.isCancelled else {
+                return
+            }
+
             gpgPrograms = supported
-            gpgNotice = await Self.gpgNotice(for: model.configuration.gpgProgram)
+            gpgNotice = resolvedNotice
         }
     }
 
-    /// GPG 程序的问题：不能当 GnuPG 运行时是无效程序，低于最低版本时说明版本。
+    /// GPG 程序的问题：与 `SigningKeys.resolveLocalGPG` 共用判定规则，支持绝对路径、`~` 路径与搜索目录内的裸命令名。
     ///
-    /// - Parameter program: 配置或选中的程序路径，可以用 `~` 开头。
+    /// - Parameters:
+    ///   - program: 配置或选中的程序路径或裸命令名，可以用 `~` 开头。
+    ///   - searchPaths: 查找裸命令名的搜索目录列表，默认与本机 GPG 探测一致。
     /// - Returns: 没有程序或满足要求时为 nil。
-    static func gpgNotice(for program: String?) async -> Notice? {
-        guard let program else {
+    static func gpgNotice(
+        for program: String?,
+        searchPaths: [String] = SigningKeys.searchPaths
+    ) async -> Notice? {
+        guard
+            let trimmed = program?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !trimmed.isEmpty
+        else {
             return nil
         }
 
-        guard let version = await SigningKeys.gnuPGVersion(HomePath.expanded(program)) else {
-            return .invalidGPG(program)
-        }
+        switch await SigningKeys.resolveLocalGPG(configuredProgram: trimmed, searchPaths: searchPaths) {
+        case .available:
+            return nil
 
-        return version < .minimum ? .outdatedGPG(path: program, version: version) : nil
+        case .outdated(_, let version):
+            return .outdatedGPG(path: trimmed, version: version)
+
+        case .invalidConfiguredProgram, .notFound:
+            return .invalidGPG(trimmed)
+        }
     }
 }
 

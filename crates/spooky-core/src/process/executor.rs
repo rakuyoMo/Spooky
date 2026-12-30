@@ -5,11 +5,12 @@ use std::process::{ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::process::{Child, Command};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::process::{Child, ChildStdin, Command};
 use tokio::task::{JoinError, JoinHandle};
 use tokio::time::timeout;
 
+use crate::foundation::SecretBytes;
 use crate::runtime::CancelToken;
 
 use super::platform::{
@@ -18,6 +19,7 @@ use super::platform::{
 use super::stdin::prepare_stdin;
 use super::{
     LocalProcessRequest, LocalProcessResult, OutputMode, ProcessFailureKind, ProcessOutputSink,
+    ProcessStdin,
 };
 
 #[cfg(unix)]
@@ -164,6 +166,12 @@ pub async fn execute_local_process(
 
     let mut command = build_command(&request, prepared_stdin.into_stdio());
 
+    // 在启动前接管 `PipedSecret` 所有权，确保启动失败或写任务中止时立即触发擦零。
+    let piped_secret = match request.stdin {
+        ProcessStdin::PipedSecret(secret) if !secret.is_empty() => Some(secret),
+        _ => None,
+    };
+
     let mut child = match command.spawn() {
         Ok(child) => child,
 
@@ -188,8 +196,11 @@ pub async fn execute_local_process(
 
     let mut platform_handle = PlatformProcessHandle::attach(&child);
 
+    let stdin_pipe = child.stdin.take();
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
+
+    let mut stdin_task = piped_secret.map(|secret| spawn_secret_stdin_writer(stdin_pipe, secret));
 
     let stdout_buffer = Arc::new(Mutex::new(Vec::new()));
     let stderr_buffer = Arc::new(Mutex::new(Vec::new()));
@@ -235,6 +246,19 @@ pub async fn execute_local_process(
                 break Some(EarlyStop::Cancelled);
             }
 
+            result = async {
+                stdin_task
+                    .as_mut()
+                    .expect("stdin_task checked by select guard")
+                    .await
+            }, if stdin_task.is_some() => {
+                stdin_task = None;
+
+                if let Some(stop) = map_pipe_join_result(result) {
+                    break Some(stop);
+                }
+            }
+
             result = &mut stdout_task, if !stdout_done => {
                 stdout_done = true;
 
@@ -269,6 +293,8 @@ pub async fn execute_local_process(
 
     match early_stop {
         Some(EarlyStop::Cancelled) => {
+            // 优先中止敏感输入写任务以立即关闭写端并触发内存擦零。
+            abort_stdin_task(stdin_task).await;
             platform_handle.terminate_tree(pending_child, grace).await;
             drain_remaining_pipes(pending_stdout, pending_stderr).await;
 
@@ -276,6 +302,7 @@ pub async fn execute_local_process(
         }
 
         Some(EarlyStop::LimitExceeded) => {
+            abort_stdin_task(stdin_task).await;
             abort_pending_pipes(pending_stdout, pending_stderr).await;
             platform_handle.terminate_tree(pending_child, grace).await;
 
@@ -295,6 +322,7 @@ pub async fn execute_local_process(
         }
 
         Some(EarlyStop::IoFailed(diagnostic)) => {
+            abort_stdin_task(stdin_task).await;
             abort_pending_pipes(pending_stdout, pending_stderr).await;
             platform_handle.terminate_tree(pending_child, grace).await;
 
@@ -313,7 +341,9 @@ pub async fn execute_local_process(
             );
         }
 
-        None => {}
+        None => {
+            abort_stdin_task(stdin_task).await;
+        }
     }
 
     if cancel_token.is_cancelled() {
@@ -425,6 +455,69 @@ fn apply_environment(command: &mut Command, request: &LocalProcessRequest) {
                 command.env_remove(&entry.key);
             }
         }
+    }
+}
+
+/// 派生独立的异步敏感输入管道写入任务，写完、遇 `BrokenPipe` 或被中止时立即关闭写端并擦零内存。
+fn spawn_secret_stdin_writer(
+    pipe: Option<ChildStdin>,
+    secret: SecretBytes,
+) -> JoinHandle<PipeOutcome> {
+    tokio::spawn(async move {
+        // 明确绑定敏感字节所有权至任务作用域，无论正常完成、断管还是被 `abort` 均立即析构擦零。
+        let secret_guard = secret;
+
+        let Some(mut stdin) = pipe else {
+            return PipeOutcome::Completed;
+        };
+
+        // macOS 上由 Swift 宿主加载时可能保留 `SIGPIPE` 默认动作，对写端管道单独屏蔽 `SIGPIPE`。
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::fd::AsRawFd;
+
+            // SAFETY: 写任务独占 `stdin`，描述符在当前函数调用期间始终有效。
+            if unsafe { libc::fcntl(stdin.as_raw_fd(), libc::F_SETNOSIGPIPE, 1) } == -1 {
+                let error = std::io::Error::last_os_error();
+
+                return PipeOutcome::IoFailed(format!(
+                    "stdin pipe configuration failed ({:?}): {error}",
+                    error.kind()
+                ));
+            }
+        }
+
+        for chunk in secret_guard.as_slice().chunks(PIPE_READ_CHUNK_SIZE) {
+            if let Err(error) = stdin.write_all(chunk).await {
+                if error.kind() == std::io::ErrorKind::BrokenPipe {
+                    return PipeOutcome::Completed;
+                }
+
+                return PipeOutcome::IoFailed(format!(
+                    "stdin pipe write failed ({:?}): {error}",
+                    error.kind()
+                ));
+            }
+        }
+
+        if let Err(error) = stdin.shutdown().await
+            && error.kind() != std::io::ErrorKind::BrokenPipe
+        {
+            return PipeOutcome::IoFailed(format!(
+                "stdin pipe shutdown failed ({:?}): {error}",
+                error.kind()
+            ));
+        }
+
+        PipeOutcome::Completed
+    })
+}
+
+/// 中止并等待尚未结束的敏感输入管道写入任务退出，确保写端关闭且敏感内存立即擦零。
+async fn abort_stdin_task(stdin_task: Option<JoinHandle<PipeOutcome>>) {
+    if let Some(handle) = stdin_task {
+        handle.abort();
+        let _ = handle.await;
     }
 }
 

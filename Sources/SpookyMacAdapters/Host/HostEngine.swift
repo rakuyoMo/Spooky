@@ -157,9 +157,39 @@ public struct HostEngine: Sendable {
         return try await RepositoryWorktrees(runner: runner).list()
     }
 
+    /// 读取本机全局 Git 配置中生效的 OpenPGP 签名程序并展开开头的 `~`；未配置或读取失败时返回 nil。
+    public func localConfiguredGPGProgram() async -> String? {
+        let program = try? await GlobalGitConfig(transport: transport).read().effectiveGPGProgram
+        return SigningKeys.expandedPath(program)
+    }
+
     /// 列出本机可用的 OpenPGP 与 SSH 签名密钥。
-    public func localSigningKeys() async -> [SigningKey] {
-        await SigningKeys.local(settings: transport.localSettings)
+    ///
+    /// - Parameter configuredProgram: 显式配置的本机 `gpg.program`；未配置时为 nil。
+    public func localSigningKeys(configuredProgram: String? = nil) async -> [SigningKey] {
+        await SigningKeys.local(configuredProgram: configuredProgram, settings: transport.localSettings)
+    }
+
+    /// 探测本机可用的 GPG 程序与版本。
+    ///
+    /// - Parameter configuredProgram: 显式配置的本机 `gpg.program`；未配置时为 nil。
+    public func resolveLocalGPG(configuredProgram: String? = nil) async -> LocalGPGAvailability {
+        await SigningKeys.resolveLocalGPG(configuredProgram: configuredProgram)
+    }
+
+    /// 在本机 GPG 钥匙环中以纯内存批处理方式新建签名专用 GPG 密钥并返回其签名密钥记录。
+    ///
+    /// - Parameters:
+    ///   - request: 姓名、邮箱、可选口令、算法与有效期。
+    ///   - configuredProgram: 显式配置的本机 `gpg.program`；未配置时为 nil。
+    public func createLocalGPGKey(
+        _ request: CreateGPGKeyRequest,
+        configuredProgram: String? = nil
+    ) async throws -> SigningKey {
+        try await SigningKeys.createLocalGPGKey(
+            request,
+            configuredProgram: configuredProgram
+        )
     }
 
     /// 修改指定仓库的 `.git/description` 描述。

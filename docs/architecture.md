@@ -59,7 +59,7 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
 | `LFS/` | `RepositoryLFS` 的跨平台薄桥接 |
 | `Hosting/` | `HostingClient`（含 Pull Request / Merge Request、评论、标签、合并、CI/CD 检查与日志）、`RepositoryPullRequests`、`HostingRuntime`、`GitHubDeviceFlow` 与 `GitLabPasswordGrant` 的跨平台薄桥接及 `HTTPTransportPort` 宿主回调桥接 |
 | `Failure/` | `RustErrorMapping` 与 `ServiceErrors+CoreFailure`（将 Rust FFI 错误集中映射为领域与服务错误，并将服务层错误映射为 `CoreFailureClassification`） |
-| `Resources/` | 远端包装器 `spooky-remote.pl`（同时承载远端交互式变基编辑器子命令 `rewrite-sequence` 与 `rewrite-message`） |
+| `Resources/` | 远端包装器 `spooky-remote.pl`（同时承载远端交互式变基编辑器子命令 `rewrite-sequence` 与 `rewrite-message`，以及远端 GPG 预检、密钥导入与信任度补写子命令 `check-gpg`、`import-gpg-key`、`trust-gpg-key`） |
 
 ### SpookyMacAdapters
 
@@ -71,7 +71,7 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
 | `Callback/` | 账号凭据作用域（`GitCredentialScopes`）与本机钥匙串交互回调会话（`LocalCallbackSession`） |
 | `Environment/` | 本机执行 Git 时的 macOS 端口适配：`GitProgram`（Git 程序发现）、`LoginShellEnvironment`、`SSHAgent` 与桥接 Rust `tracing` 总线的 `OSLogDiagnostics` |
 | `Repository/` | `RepositoryLocation` 本机路径扩展（`localURL`） |
-| `WorkingCopy/` | macOS 签名密钥查找路径适配（`SigningKeys+macOS`，提供 macOS 的 `gpg` 查找路径与 `/usr/bin/ssh-add`） |
+| `WorkingCopy/` | macOS 签名密钥查找路径、本机 GPG 探测与新建密钥适配（`SigningKeys+macOS`，提供 macOS 的 `gpg` 查找路径、家目录 `~` 展开与 `/usr/bin/ssh-add`） |
 | `Undo/` | `UndoEngineBridge`，衔接无头 `HeadlessRepositoryUndoEngine` / `HeadlessUndoSteps` 与 `GitRunner`、`TrashLog`、`PushLog` 的快照结算及反向操作确认 |
 | `Hosting/` | `URLSessionHTTPTransport` 平台 HTTP 传输端口适配与 macOS `URLSession` 便捷构造器 |
 
@@ -346,7 +346,8 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
 - 签名：
   - 本机会生成提交的命令（`commit`、`merge`、`rebase`、`cherry-pick`、`revert`）经 `LocalGitAuthentication` 执行：SSH 签名的私钥口令经回调询问，GPG 交给本机的 pinentry
   - 服务器仓库在 B 上签名：经包装器的 `-gpg`、`-ssh-keygen` 入口接入中继，仍执行仓库配置的签名程序；gpg 以 loopback 模式运行，只在确实需要口令时询问
-  - 身份档案的签名密钥由 `SigningKeys.local` 从 A 的 gpg 钥匙环与 SSH agent 列出（核心列举逻辑在 Rust `working_copy::commit` 中实现，macOS 程序路径由 `SpookyMacAdapters` 传入）；服务器仓库要在 B 上有同一把密钥
+  - 身份档案、全局 Git 配置与仓库设置的签名密钥由 `SigningKeys.local` 从 A 的 gpg 钥匙环与 SSH agent 列出（核心列举逻辑在 Rust `working_copy::commit` 与 `working_copy::gpg` 中实现，macOS 程序路径由 `SpookyMacAdapters` 传入）；服务器仓库要在 B 上有同一把密钥
+  - 新建 GPG 签名密钥：3 处共用 `SigningKeyPopUp` 的签名密钥菜单均支持新建签名专用主密钥（`Key-Usage: sign`）。本机探测、纯内存批处理生成、私钥导出与远端预检 / 导入 / 信任度恢复统一在 Rust `working_copy::gpg` 实现，批处理脚本、口令与导出私钥经 `SecretBytes` 承载并在析构时擦零，结构化错误绝不透传外部原始 stderr；本机经匿名管道 `ProcessStdin::PipedSecret` 传输、远端经 SSH 单通道复用帧 `SshStdin::SecretBytes` 传输，全程零临时文件、零命令行参数与环境变量泄露；服务器仓库先调用 `spooky-remote.pl check-gpg` 预检远端生效的 `gpg`（要求 `>= 2.1.0`）再在本机生成，随后经 `spooky-remote.pl import-gpg-key` 以双匿名管道向远端 `gpg --import` 送入私钥与口令，核对远端钥匙环实际持有目标完整指纹的可用签名私钥后才写入 `ultimate` 信任度（`--import-ownertrust`）；若仅信任度写入失败则穿透为两阶段信任恢复态，立即清空口令并经 `spooky-remote.pl trust-gpg-key` 单独重试信任度配置，仅在全部成功且配置回写校验通过后才关闭对话框
 - 提交与标签签名校验由 Rust 核心统一执行：本机仓库经随包原生 `spooky-callback` 的 `gpg` 模式调用仓库配置的 `gpg.program` 并注入 `--no-auto-key-retrieve --no-auto-check-trustdb`（不访问网络），服务器仓库继续使用远端包装器的 `-gpg` 入口
 
 ## 文件与外部工具

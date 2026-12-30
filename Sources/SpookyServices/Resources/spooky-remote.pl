@@ -460,6 +460,41 @@ sub supervise_process {
     return ($status, $cancelled, $reply_socket);
 }
 
+# 解析 git config -z --get-regexp 输出，按出现顺序应用末项覆盖；空值或纯空白清除生效值并回退默认程序。
+sub select_configured_program {
+    my ($output, $fallback) = @_;
+    my $selected;
+
+    for my $record (split /\0/, ($output // '')) {
+        next unless length $record;
+
+        my (undef, $value) = split /\n/, $record, 2;
+        $value //= '';
+        $value =~ s/\A\s+//;
+        $value =~ s/\s+\z//;
+
+        $selected = length($value) ? $value : undef;
+    }
+
+    return defined($selected) ? $selected : $fallback;
+}
+
+# 读取指定仓库生效的程序配置；清理本会话追加的 -c 覆盖，避免读取到包装器自己。
+sub configured_program_in {
+    my ($repo_path, $pattern, $fallback) = @_;
+    return $fallback unless defined($repo_path) && length($repo_path);
+
+    local %ENV = %ENV;
+    delete @ENV{qw(GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT)};
+    open(my $config, '-|', 'git', '-C', $repo_path, 'config', '--type=path', '-z', '--get-regexp', $pattern)
+        or return $fallback;
+    local $/;
+    my $output = <$config> // '';
+    close $config;
+
+    return select_configured_program($output, $fallback);
+}
+
 # 签名程序沿用仓库生效的配置；读取时去掉本会话追加的 -c 覆盖，否则查到的是包装器自己。
 sub configured_program {
     my ($pattern, $fallback) = @_;
@@ -470,10 +505,7 @@ sub configured_program {
     my $output = <$config> // '';
     close $config;
 
-    # 每条记录是 “键、换行、值”，同一程序的两个别名以最后读到的为准。
-    my @values = map { (split /\n/, $_, 2)[1] } grep { length } split /\0/, $output;
-    my $value = $values[-1];
-    return defined($value) && length($value) ? $value : $fallback;
+    return select_configured_program($output, $fallback);
 }
 
 # 找不到签名程序时与 Git 自己启动失败的报错一致，原始错误随签名失败一起保留。
@@ -1745,9 +1777,463 @@ sub dispatch {
         rewrite_sequence(@ARGV);
     } elsif ($mode eq 'rewrite-message') {
         rewrite_message(@ARGV);
+    } elsif ($mode eq 'check-gpg') {
+        check_gpg(@ARGV);
+    } elsif ($mode eq 'import-gpg-key') {
+        import_gpg_key(@ARGV);
+    } elsif ($mode eq 'trust-gpg-key') {
+        trust_gpg_key(@ARGV);
     } else {
         die "unknown wrapper operation\n";
     }
+}
+
+# 尽最大努力在内存中以零字节覆写敏感字符串并清空长度。
+sub wipe_secret {
+    my ($ref) = @_;
+    return unless defined($ref) && defined($$ref);
+
+    my $len = length($$ref);
+    substr($$ref, 0, $len, "\0" x $len) if $len > 0;
+    $$ref = '';
+}
+
+# 将完整字节缓冲写往指定输出句柄，忽略 EINTR 中断。
+sub write_all_handle {
+    my ($handle, $data) = @_;
+    my $offset = 0;
+
+    while ($offset < length($data)) {
+        my $count = syswrite($handle, $data, length($data) - $offset, $offset);
+        next if !defined($count) && $! == EINTR;
+        return 0 unless defined($count) && $count > 0;
+        $offset += $count;
+    }
+
+    return 1;
+}
+
+# 以纯内存非阻塞双管道执行远端 GPG 命令：按需有界捕获 STDOUT，并发排空 STDERR 并写完立即清空内存缓冲。
+sub run_gpg_with_pipes {
+    my ($program, $before_pass_args, $after_pass_args, $stdin_ref, $pass_ref, $stdout_ref, $stdout_limit) = @_;
+    require Fcntl;
+
+    my $has_pass = defined($pass_ref) && length($$pass_ref) > 0;
+    my $capture_stdout = defined($stdout_ref);
+    $$stdout_ref = '' if $capture_stdout;
+    $stdout_limit //= 2 * 1024 * 1024;
+    my $stdout_truncated = 0;
+
+    pipe(my $stdin_r, my $stdin_w) or do {
+        wipe_secret($stdin_ref);
+        wipe_secret($pass_ref) if defined $pass_ref;
+        print STDERR "gpg stdin pipe unavailable\n";
+        return wantarray ? (1, 0) : 1;
+    };
+
+    pipe(my $out_r, my $out_w) or do {
+        close $_ for $stdin_r, $stdin_w;
+        wipe_secret($stdin_ref);
+        wipe_secret($pass_ref) if defined $pass_ref;
+        print STDERR "gpg stdout pipe unavailable\n";
+        return wantarray ? (1, 0) : 1;
+    };
+
+    pipe(my $err_r, my $err_w) or do {
+        close $_ for $stdin_r, $stdin_w, $out_r, $out_w;
+        wipe_secret($stdin_ref);
+        wipe_secret($pass_ref) if defined $pass_ref;
+        print STDERR "gpg stderr pipe unavailable\n";
+        return wantarray ? (1, 0) : 1;
+    };
+
+    my ($pass_r, $pass_w);
+
+    if ($has_pass) {
+        pipe($pass_r, $pass_w) or do {
+            close $_ for $stdin_r, $stdin_w, $out_r, $out_w, $err_r, $err_w;
+            wipe_secret($stdin_ref);
+            wipe_secret($pass_ref);
+            print STDERR "gpg passphrase pipe unavailable\n";
+            return wantarray ? (1, 0) : 1;
+        };
+    }
+
+    my $pid = fork();
+
+    if (!defined $pid) {
+        close $_ for grep { defined } ($stdin_r, $stdin_w, $out_r, $out_w, $err_r, $err_w, $pass_r, $pass_w);
+        wipe_secret($stdin_ref);
+        wipe_secret($pass_ref) if defined $pass_ref;
+        print STDERR "cannot start gpg program\n";
+        return wantarray ? (1, 0) : 1;
+    }
+
+    if ($pid == 0) {
+        $SIG{CHLD} = 'DEFAULT';
+        $SIG{PIPE} = 'DEFAULT';
+        close $_ for grep { defined } ($stdin_w, $out_r, $err_r, $pass_w);
+
+        open(STDIN, '<&', $stdin_r) or POSIX::_exit(126);
+        open(STDOUT, '>&', $out_w) or POSIX::_exit(126);
+        open(STDERR, '>&', $err_w) or POSIX::_exit(126);
+        close $_ for $stdin_r, $out_w, $err_w;
+
+        my @arguments = @$before_pass_args;
+
+        if (defined $pass_r) {
+            # 口令管道读端必须跨 exec 继承给 gpg，清除 Perl 默认设置的 FD_CLOEXEC。
+            fcntl($pass_r, Fcntl::F_SETFD(), 0) or POSIX::_exit(126);
+            push @arguments, '--passphrase-fd', fileno($pass_r);
+        }
+
+        push @arguments, @$after_pass_args;
+        exec_program($program, @arguments);
+    }
+
+    close $_ for grep { defined } ($stdin_r, $out_w, $err_w, $pass_r);
+    binmode STDERR;
+
+    for my $handle (grep { defined } ($stdin_w, $out_r, $err_r, $pass_w)) {
+        binmode $handle;
+        IO::Handle::blocking($handle, 0);
+    }
+
+    my $stdin_off = 0;
+    my $pass_off = 0;
+
+    if (length($$stdin_ref) == 0 && defined($stdin_w)) {
+        close $stdin_w;
+        $stdin_w = undef;
+    }
+
+    while (defined($out_r) || defined($err_r) || defined($stdin_w) || defined($pass_w)) {
+        my @reads = grep { defined } ($out_r, $err_r);
+        my @writes = grep { defined } ($stdin_w, $pass_w);
+        my $read_sel = @reads ? IO::Select->new(@reads) : undef;
+        my $write_sel = @writes ? IO::Select->new(@writes) : undef;
+
+        my ($ready_read, $ready_write) = IO::Select->select($read_sel, $write_sel, undef, undef);
+
+        if (!$ready_read && !$ready_write) {
+            next if $! == EINTR;
+            last;
+        }
+
+        for my $handle (@{$ready_read // []}) {
+            my $count = sysread($handle, my $chunk, 65536);
+
+            if (!defined $count) {
+                next if $! == EINTR || $! == EAGAIN;
+                $count = 0;
+            }
+
+            if ($count == 0) {
+                close $handle;
+
+                if (defined($out_r) && $handle == $out_r) {
+                    $out_r = undef;
+                } elsif (defined($err_r) && $handle == $err_r) {
+                    $err_r = undef;
+                }
+            } elsif (defined($out_r) && $handle == $out_r) {
+                if ($capture_stdout && !$stdout_truncated) {
+                    my $remaining = $stdout_limit - length($$stdout_ref);
+
+                    if ($remaining >= length($chunk)) {
+                        $$stdout_ref .= $chunk;
+                    } else {
+                        $$stdout_ref .= substr($chunk, 0, $remaining) if $remaining > 0;
+                        $stdout_truncated = 1;
+                    }
+                }
+            } else {
+                write_all_handle(\*STDERR, $chunk);
+            }
+        }
+
+        for my $handle (@{$ready_write // []}) {
+            if (defined($pass_w) && $handle == $pass_w) {
+                my $remaining = length($$pass_ref) - $pass_off;
+                my $count = $remaining > 0 ? syswrite($pass_w, $$pass_ref, $remaining, $pass_off) : 0;
+
+                if (!defined $count) {
+                    next if $! == EINTR || $! == EAGAIN;
+                    close $pass_w;
+                    $pass_w = undef;
+                    wipe_secret($pass_ref);
+                } else {
+                    $pass_off += $count;
+
+                    if ($pass_off >= length($$pass_ref)) {
+                        close $pass_w;
+                        $pass_w = undef;
+                        wipe_secret($pass_ref);
+                    }
+                }
+            } elsif (defined($stdin_w) && $handle == $stdin_w) {
+                my $remaining = length($$stdin_ref) - $stdin_off;
+                my $count = $remaining > 0 ? syswrite($stdin_w, $$stdin_ref, $remaining, $stdin_off) : 0;
+
+                if (!defined $count) {
+                    next if $! == EINTR || $! == EAGAIN;
+                    close $stdin_w;
+                    $stdin_w = undef;
+                    wipe_secret($stdin_ref);
+                } else {
+                    $stdin_off += $count;
+
+                    if ($stdin_off >= length($$stdin_ref)) {
+                        close $stdin_w;
+                        $stdin_w = undef;
+                        wipe_secret($stdin_ref);
+                    }
+                }
+            }
+        }
+    }
+
+    close $_ for grep { defined } ($out_r, $err_r, $stdin_w, $pass_w);
+    wipe_secret($stdin_ref);
+    wipe_secret($pass_ref) if defined $pass_ref;
+
+    my $waited;
+
+    do {
+        $waited = waitpid($pid, 0);
+    } while ($waited < 0 && $! == EINTR);
+
+    my $status = $waited == $pid ? $? : 256;
+    my $exit_code = ($status & 127) ? 128 + ($status & 127) : ($status >> 8);
+    return wantarray ? ($exit_code, $stdout_truncated) : $exit_code;
+}
+
+# 校验远端钥匙环中确实存在目标完整指纹的可用签名私钥（支持主密钥或有效签名子密钥）。
+sub remote_has_secret_signing_key {
+    my ($program, $fingerprint) = @_;
+    my $target = uc($fingerprint);
+    my $empty_stdin = '';
+    my $stdout = '';
+
+    my ($code, $truncated) = run_gpg_with_pipes(
+        $program,
+        [
+            '--batch',
+            '--no-tty',
+            '--no-auto-check-trustdb',
+            '--with-colons',
+            '--with-fingerprint',
+            '--list-secret-keys',
+            $target,
+        ],
+        [],
+        \$empty_stdin,
+        undef,
+        \$stdout,
+        2 * 1024 * 1024,
+    );
+
+    return 0 if $code != 0 || $truncated;
+
+    my ($in_sec, $in_subkey, $primary_usable, $primary_can_sign, $subkey_can_sign, $primary_fpr) = (0, 0, 0, 0, 0, '');
+
+    my $matches_current = sub {
+        return $in_sec
+            && $primary_usable
+            && uc($primary_fpr) eq $target
+            && ($primary_can_sign || $subkey_can_sign);
+    };
+
+    for my $line (split /\r?\n/, $stdout) {
+        next unless length $line;
+        my @fields = split /:/, $line, -1;
+        my $type = $fields[0] // '';
+
+        if ($type eq 'sec') {
+            return 1 if $matches_current->();
+
+            my $validity = $fields[1] // '';
+            my $caps = $fields[11] // '';
+            my $stub = $fields[14] // '';
+
+            $in_sec = 1;
+            $in_subkey = 0;
+            $primary_usable = ($validity !~ /\A[redi]\z/ && index($caps, 'D') < 0) ? 1 : 0;
+            $primary_can_sign = (($stub eq '' || $stub eq '+') && index($caps, 's') >= 0) ? 1 : 0;
+            $subkey_can_sign = 0;
+            $primary_fpr = '';
+        } elsif ($type eq 'ssb') {
+            next unless $in_sec;
+            $in_subkey = 1;
+
+            my $validity = $fields[1] // '';
+            my $caps = $fields[11] // '';
+            my $stub = $fields[14] // '';
+
+            if ($primary_usable
+                && $validity !~ /\A[redi]\z/
+                && index($caps, 'D') < 0
+                && ($stub eq '' || $stub eq '+')
+                && index($caps, 's') >= 0)
+            {
+                $subkey_can_sign = 1;
+            }
+        } elsif ($type eq 'fpr') {
+            if ($in_sec && !$in_subkey && !length($primary_fpr) && defined($fields[9])) {
+                $primary_fpr = $fields[9];
+            }
+        }
+    }
+
+    return $matches_current->() ? 1 : 0;
+}
+
+# 预检指定仓库生效的 GPG 程序并输出 `--version` 文本；不可执行时以 127 退出。
+sub check_gpg {
+    my ($repo_path) = @_;
+
+    unless (@_ == 1 && defined($repo_path) && length($repo_path)) {
+        print STDERR "invalid check-gpg arguments\n";
+        exit 1;
+    }
+
+    my $program = configured_program_in($repo_path, '^gpg\.(openpgp\.)?program$', 'gpg');
+    umask $login_umask;
+    exec_program($program, '--version');
+}
+
+# 从标准输入读取 `[pass_len:u32BE][passphrase][secret_key]` 载荷，纯内存双管道导入 GPG 并幂等写入 ultimate 信任度。
+sub import_gpg_key {
+    my ($repo_path, $fingerprint) = @_;
+
+    unless (@_ == 2
+        && defined($repo_path) && length($repo_path)
+        && defined($fingerprint) && $fingerprint =~ /\A[0-9A-Fa-f]{40,}\z/)
+    {
+        print STDERR "invalid import-gpg-key arguments\n";
+        exit 1;
+    }
+
+    $fingerprint = uc($fingerprint);
+
+    my $limit = 4 * 1024 * 1024;
+    binmode STDIN;
+    my $payload = '';
+
+    while (1) {
+        my $count = sysread(STDIN, my $chunk, 65536);
+        next if !defined($count) && $! == EINTR;
+
+        unless (defined $count) {
+            wipe_secret(\$payload);
+            print STDERR "cannot read gpg import payload: $!\n";
+            exit 1;
+        }
+
+        last if $count == 0;
+        $payload .= $chunk;
+        wipe_secret(\$chunk);
+
+        if (length($payload) > $limit) {
+            wipe_secret(\$payload);
+            print STDERR "gpg import payload too large\n";
+            exit 1;
+        }
+    }
+
+    if (length($payload) < 4) {
+        wipe_secret(\$payload);
+        print STDERR "invalid gpg import payload\n";
+        exit 1;
+    }
+
+    my $pass_len = unpack('N', $payload);
+
+    if (4 + $pass_len >= length($payload)) {
+        wipe_secret(\$payload);
+        print STDERR "invalid gpg import payload\n";
+        exit 1;
+    }
+
+    my $passphrase = substr($payload, 4, $pass_len);
+    my $key_bytes = substr($payload, 4 + $pass_len);
+    wipe_secret(\$payload);
+
+    my $pass_buf = length($passphrase) > 0 ? ($passphrase . "\n") : '';
+    wipe_secret(\$passphrase);
+
+    my $program = configured_program_in($repo_path, '^gpg\.(openpgp\.)?program$', 'gpg');
+    umask $login_umask;
+
+    my $import_code = run_gpg_with_pipes(
+        $program,
+        ['--batch', '--no-tty', '--pinentry-mode', 'loopback'],
+        ['--import'],
+        \$key_bytes,
+        length($pass_buf) > 0 ? \$pass_buf : undef,
+    );
+
+    wipe_secret(\$pass_buf);
+    wipe_secret(\$key_bytes);
+    exit $import_code if $import_code != 0;
+
+    # 导入退出码为 0 后，必须确认远端钥匙环实际持有目标完整指纹的可用签名私钥，否则拒绝授予信任度。
+    unless (remote_has_secret_signing_key($program, $fingerprint)) {
+        print STDERR "imported secret signing key verification failed\n";
+        exit 1;
+    }
+
+    # 导入并验证成功后幂等写入 ultimate 信任度（6），使服务器验签直接显示为受信任（G）。
+    my $ownertrust = "$fingerprint:6:\n";
+    my $trust_code = run_gpg_with_pipes(
+        $program,
+        ['--batch', '--no-tty', '--import-ownertrust'],
+        [],
+        \$ownertrust,
+        undef,
+    );
+
+    if ($trust_code != 0) {
+        print STDOUT "SPOOKY_GPG_STAGE=TRUST_FAILED\n";
+        exit $trust_code;
+    }
+
+    exit 0;
+}
+
+# 仅在远端钥匙环确认持有目标完整指纹的可用签名私钥后，幂等写入 ultimate 信任度（6）。
+sub trust_gpg_key {
+    my ($repo_path, $fingerprint) = @_;
+
+    unless (@_ == 2
+        && defined($repo_path) && length($repo_path)
+        && defined($fingerprint) && $fingerprint =~ /\A[0-9A-Fa-f]{40,}\z/)
+    {
+        print STDERR "invalid trust-gpg-key arguments\n";
+        exit 1;
+    }
+
+    $fingerprint = uc($fingerprint);
+
+    my $program = configured_program_in($repo_path, '^gpg\.(openpgp\.)?program$', 'gpg');
+    umask $login_umask;
+
+    unless (remote_has_secret_signing_key($program, $fingerprint)) {
+        print STDOUT "SPOOKY_GPG_STAGE=KEY_MISSING\n";
+        print STDERR "remote secret signing key missing\n";
+        exit 1;
+    }
+
+    my $ownertrust = "$fingerprint:6:\n";
+    my $trust_code = run_gpg_with_pipes(
+        $program,
+        ['--batch', '--no-tty', '--import-ownertrust'],
+        [],
+        \$ownertrust,
+        undef,
+    );
+
+    exit $trust_code;
 }
 
 # 读取并解析交互式变基编辑器使用的 JSON 规格文件，限制体积防止异常输入。

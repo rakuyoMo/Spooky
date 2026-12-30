@@ -10,8 +10,76 @@ extension RepositorySession {
     }
 
     /// 列出本机可用的签名密钥。
-    func localSigningKeys() async -> [SigningKey] {
-        await engine.hosts.localSigningKeys()
+    ///
+    /// - Parameter configuredProgram: 显式配置的本机 `gpg.program`；未配置时为 nil。
+    func localSigningKeys(configuredProgram: String? = nil) async -> [SigningKey] {
+        await engine.hosts.localSigningKeys(configuredProgram: configuredProgram)
+    }
+
+    /// 读取当前仓库生效的 `gpg.openpgp.program` 或 `gpg.program` 路径；未配置或无法读取时返回 nil。
+    func effectiveGPGProgram() async -> String? {
+        guard let runner else {
+            return nil
+        }
+
+        return try? await SigningKeys.effectiveGPGProgram(runner: runner)
+    }
+
+    /// 探测本机可用的 GPG 程序与版本。
+    ///
+    /// - Parameter configuredProgram: 显式配置的本机 `gpg.program`；未配置时为 nil。
+    func resolveLocalGPG(configuredProgram: String? = nil) async -> LocalGPGAvailability {
+        await engine.hosts.resolveLocalGPG(configuredProgram: configuredProgram)
+    }
+
+    /// 在本机 GPG 钥匙环中新建签名专用 GPG 密钥并返回其签名密钥记录。
+    func createLocalGPGKey(
+        _ request: CreateGPGKeyRequest,
+        configuredProgram: String? = nil
+    ) async throws -> SigningKey {
+        try await engine.hosts.createLocalGPGKey(
+            request,
+            configuredProgram: configuredProgram
+        )
+    }
+
+    /// 预检当前服务器仓库生效的 GPG 程序是否可用且满足最低版本要求（`2.1.0`）。
+    func checkRemoteGPG() async throws -> GnuPGVersion {
+        guard let runner else {
+            throw GPGKeyCreationError.remoteUnavailable
+        }
+
+        return try await SigningKeys.checkRemoteGPG(runner: runner)
+    }
+
+    /// 将本机已生成的 GPG 私钥导出并经加密 SSH 通道导入当前服务器仓库及写入 `ultimate` 信任度。
+    func importLocalGPGKeyToRemote(
+        fingerprint: String,
+        passphrase: String,
+        configuredLocalProgram: String? = nil
+    ) async throws {
+        guard let runner else {
+            throw GPGKeyCreationError.remoteUnavailable
+        }
+
+        try await SigningKeys.importLocalGPGKeyToRemote(
+            runner: runner,
+            fingerprint: fingerprint,
+            passphrase: passphrase,
+            configuredLocalProgram: configuredLocalProgram
+        )
+    }
+
+    /// 仅对已导入当前服务器仓库的指定指纹核对签名私钥并幂等写入 `ultimate` 信任度。
+    func trustRemoteGPGKey(fingerprint: String) async throws {
+        guard let runner else {
+            throw GPGKeyCreationError.remoteUnavailable
+        }
+
+        try await SigningKeys.trustRemoteGPGKey(
+            runner: runner,
+            fingerprint: fingerprint
+        )
     }
 
     /// 为签名存储绑定当前仓库的提交与标签签名校验器。

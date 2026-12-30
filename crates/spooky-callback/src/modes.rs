@@ -324,7 +324,25 @@ fn resolve_askpass_kind(base_kind: &str) -> &'static str {
     }
 }
 
-/// 解析 `git config --type=path -z --get-regexp` 标准输出，返回最后一个非空路径值。
+/// 去除配置值字节切片首尾的空白字符（UTF-8 路径按 Unicode 空白裁剪，非 UTF-8 原始字节按 ASCII 空白裁剪）。
+fn trim_program_bytes(bytes: &[u8]) -> &[u8] {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.trim().as_bytes();
+    }
+
+    let start = bytes
+        .iter()
+        .position(|byte| !byte.is_ascii_whitespace())
+        .unwrap_or(bytes.len());
+    let end = bytes
+        .iter()
+        .rposition(|byte| !byte.is_ascii_whitespace())
+        .map_or(start, |index| index + 1);
+
+    &bytes[start..end]
+}
+
+/// 解析 `git config --type=path -z --get-regexp` 标准输出，按出现顺序应用末项覆盖（空值或纯空白清除生效值）。
 fn parse_configured_program_output(stdout: &[u8]) -> Option<OsString> {
     let mut selected: Option<&[u8]> = None;
 
@@ -333,15 +351,12 @@ fn parse_configured_program_output(stdout: &[u8]) -> Option<OsString> {
             continue;
         }
 
-        let Some(newline_pos) = record.iter().position(|&byte| byte == b'\n') else {
-            continue;
+        let value = match record.iter().position(|&byte| byte == b'\n') {
+            Some(newline_pos) => trim_program_bytes(&record[(newline_pos + 1)..]),
+            None => b"",
         };
 
-        let value = &record[(newline_pos + 1)..];
-
-        if !value.is_empty() {
-            selected = Some(value);
-        }
+        selected = (!value.is_empty()).then_some(value);
     }
 
     selected.map(bytes_to_os_string)
@@ -429,12 +444,32 @@ mod tests {
             Some(OsString::from("/opt/bin/gpg2"))
         );
 
-        let trailing_empty = b"gpg.program\n/usr/bin/gpg\0gpg.openpgp.program\n\0";
+        let reversed = b"gpg.openpgp.program\n/opt/bin/gpg2\0gpg.program\n/usr/local/bin/gpg1\0";
         assert_eq!(
-            parse_configured_program_output(trailing_empty),
+            parse_configured_program_output(reversed),
+            Some(OsString::from("/usr/local/bin/gpg1"))
+        );
+
+        let trimmed = b"gpg.program\n  /usr/bin/gpg  \0";
+        assert_eq!(
+            parse_configured_program_output(trimmed),
             Some(OsString::from("/usr/bin/gpg"))
         );
 
+        // 同键或同槽后置空值 / 纯空白均按末项覆盖语义清空，不残留旧值也不返回空白串。
+        assert_eq!(
+            parse_configured_program_output(b"gpg.program\n/usr/bin/gpg\0gpg.program\n\0"),
+            None
+        );
+        assert_eq!(
+            parse_configured_program_output(b"gpg.program\n/usr/bin/gpg\0gpg.program\n   \t \0"),
+            None
+        );
+        assert_eq!(
+            parse_configured_program_output(b"gpg.program\n/usr/bin/gpg\0gpg.openpgp.program\n\0"),
+            None
+        );
+        assert_eq!(parse_configured_program_output(b"gpg.program\n   \0"), None);
         assert_eq!(parse_configured_program_output(b""), None);
     }
 

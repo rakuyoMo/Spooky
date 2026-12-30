@@ -51,7 +51,7 @@ extension RepositorySession {
             operation: staged ? .workingCopy(.stage) : .workingCopy(.unstage),
             recordsActivity: false,
             undo: .reversible,
-            withdrawn: { [weak self] in self?.withdrawStaging(request) },
+            withdrawn: { [weak self] _ in self?.withdrawStaging(request) },
             started: { [weak self] in
                 guard let self, generation == request else { return }
                 engineHandle.staging.markStarted()
@@ -329,7 +329,7 @@ extension RepositorySession {
                     expectedTheirs: baseline.expectedTheirs
                 )
             },
-            withdrawn: { [weak self] in self?.endCommitProgress(attemptID: attemptID) },
+            withdrawn: { [weak self] _ in self?.endCommitProgress(attemptID: attemptID) },
             started: { [weak self] in self?.endCommitProgressAfterWriting(attemptID: attemptID) }
         )
 

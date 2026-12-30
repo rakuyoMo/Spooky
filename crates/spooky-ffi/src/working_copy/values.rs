@@ -1,11 +1,13 @@
 //! 工作区读写、文件操作、冲突处理、提交配置与图片 Diff 的 FFI 值类型与双向转换。
 
 use std::collections::HashMap;
+use std::fmt;
 
 use spooky_core::working_copy::{
     ApplyPatchRequest, CommitConfiguration, ConflictContents, ConflictVersion, DiffImageContents,
     DiffImageRequest, DiffImageSideContent, DiffOptions, DiffSide, DiffSnapshotResult, FileRemoval,
-    GnuPgVersion, IgnoreFile, IgnorePatternScope, IndexFile, LfsPointer, OperationProgress,
+    GnuPgVersion, GpgInputErrorKind, GpgKeyAlgorithm, GpgKeyError, GpgKeyExpiration, IgnoreFile,
+    IgnorePatternScope, IndexFile, LfsPointer, LocalGpgAvailability, OperationProgress,
     OperationStepKind, RepositoryOperationState, SigningKey, TrackedIndexEntries,
     WorkingCopyContext,
 };
@@ -813,6 +815,342 @@ impl From<DiffImageContents> for FfiDiffImageContents {
         Self {
             old: contents.old.map(Into::into),
             new: contents.new.map(Into::into),
+        }
+    }
+}
+
+/// 新建 GPG 签名密钥算法选项的 FFI 枚举。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum FfiGpgKeyAlgorithm {
+    /// RSA 4096 位签名专用主密钥（默认）。
+    Rsa4096,
+
+    /// Ed25519 签名专用主密钥。
+    Ed25519,
+}
+
+impl From<GpgKeyAlgorithm> for FfiGpgKeyAlgorithm {
+    fn from(algorithm: GpgKeyAlgorithm) -> Self {
+        match algorithm {
+            GpgKeyAlgorithm::Rsa4096 => Self::Rsa4096,
+            GpgKeyAlgorithm::Ed25519 => Self::Ed25519,
+        }
+    }
+}
+
+impl From<FfiGpgKeyAlgorithm> for GpgKeyAlgorithm {
+    fn from(algorithm: FfiGpgKeyAlgorithm) -> Self {
+        match algorithm {
+            FfiGpgKeyAlgorithm::Rsa4096 => Self::Rsa4096,
+            FfiGpgKeyAlgorithm::Ed25519 => Self::Ed25519,
+        }
+    }
+}
+
+/// 新建 GPG 签名密钥有效期选项的 FFI 枚举。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum FfiGpgKeyExpiration {
+    /// 永不过期（`0`，默认）。
+    Never,
+
+    /// 1 年（`1y`）。
+    OneYear,
+
+    /// 2 年（`2y`）。
+    TwoYears,
+}
+
+impl From<GpgKeyExpiration> for FfiGpgKeyExpiration {
+    fn from(expiration: GpgKeyExpiration) -> Self {
+        match expiration {
+            GpgKeyExpiration::Never => Self::Never,
+            GpgKeyExpiration::OneYear => Self::OneYear,
+            GpgKeyExpiration::TwoYears => Self::TwoYears,
+        }
+    }
+}
+
+impl From<FfiGpgKeyExpiration> for GpgKeyExpiration {
+    fn from(expiration: FfiGpgKeyExpiration) -> Self {
+        match expiration {
+            FfiGpgKeyExpiration::Never => Self::Never,
+            FfiGpgKeyExpiration::OneYear => Self::OneYear,
+            FfiGpgKeyExpiration::TwoYears => Self::TwoYears,
+        }
+    }
+}
+
+/// 本机 GPG 可用性探测结果的 FFI 枚举。
+#[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum FfiLocalGpgAvailability {
+    /// 找到满足最低版本要求（`>= 2.1.0`）的可执行 GnuPG 程序。
+    Available {
+        /// 探测到的程序路径。
+        program: String,
+
+        /// 探测到的版本号。
+        version: FfiGnuPgVersion,
+    },
+
+    /// 未在搜索目录中找到可用的 GnuPG 程序。
+    NotFound,
+
+    /// 显式配置的 `gpg.program` 不可执行或不是有效 GnuPG。
+    InvalidConfiguredProgram {
+        /// 配置中指定的程序路径或名称。
+        program: String,
+    },
+
+    /// 仅发现低于最低版本要求（`2.1.0`）的 GnuPG 程序。
+    Outdated {
+        /// 探测到的程序路径。
+        program: String,
+
+        /// 探测到的过旧版本号。
+        version: FfiGnuPgVersion,
+    },
+}
+
+impl From<LocalGpgAvailability> for FfiLocalGpgAvailability {
+    fn from(availability: LocalGpgAvailability) -> Self {
+        match availability {
+            LocalGpgAvailability::Available { program, version } => Self::Available {
+                program,
+                version: version.into(),
+            },
+
+            LocalGpgAvailability::NotFound => Self::NotFound,
+
+            LocalGpgAvailability::InvalidConfiguredProgram { program } => {
+                Self::InvalidConfiguredProgram { program }
+            }
+
+            LocalGpgAvailability::Outdated { program, version } => Self::Outdated {
+                program,
+                version: version.into(),
+            },
+        }
+    }
+}
+
+/// GPG 密钥输入校验失败细分原因的 FFI 枚举。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum FfiGpgInputErrorKind {
+    /// 姓名去除首尾空白后为空。
+    EmptyName,
+
+    /// 姓名包含控制字符或尖括号。
+    InvalidNameCharacters,
+
+    /// 邮箱去除首尾空白后为空。
+    EmptyEmail,
+
+    /// 邮箱格式无效或包含空白、控制字符、尖括号。
+    InvalidEmailFormat,
+
+    /// 口令包含换行、控制字符或非法编码。
+    InvalidPassphraseCharacters,
+
+    /// 非空口令首尾包含空白字符。
+    PassphraseEdgeWhitespace,
+
+    /// 指纹格式无效。
+    InvalidFingerprint,
+}
+
+impl From<GpgInputErrorKind> for FfiGpgInputErrorKind {
+    fn from(kind: GpgInputErrorKind) -> Self {
+        match kind {
+            GpgInputErrorKind::EmptyName => Self::EmptyName,
+            GpgInputErrorKind::InvalidNameCharacters => Self::InvalidNameCharacters,
+            GpgInputErrorKind::EmptyEmail => Self::EmptyEmail,
+            GpgInputErrorKind::InvalidEmailFormat => Self::InvalidEmailFormat,
+            GpgInputErrorKind::InvalidPassphraseCharacters => Self::InvalidPassphraseCharacters,
+            GpgInputErrorKind::PassphraseEdgeWhitespace => Self::PassphraseEdgeWhitespace,
+            GpgInputErrorKind::InvalidFingerprint => Self::InvalidFingerprint,
+        }
+    }
+}
+
+/// 新建、导出或向服务器导入 GPG 签名密钥的结构化 FFI 错误（绝不携带外部原始标准错误文本）。
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
+pub enum FfiGpgKeyError {
+    /// 表单字段或指纹未通过合法性校验。
+    InvalidInput {
+        /// 细分校验失败原因。
+        reason: FfiGpgInputErrorKind,
+    },
+
+    /// 本机未找到可用的 `gpg` 程序。
+    LocalGpgNotFound,
+
+    /// 显式配置的本机 `gpg.program` 不可执行或不是有效 GnuPG。
+    InvalidConfiguredLocalGpg {
+        /// 配置的程序路径或名称。
+        program: String,
+    },
+
+    /// 本机 `gpg` 版本低于最低要求 `2.1.0`。
+    LocalGpgOutdated {
+        /// 探测到的程序路径。
+        program: String,
+
+        /// 探测到的过旧版本号。
+        version: FfiGnuPgVersion,
+    },
+
+    /// 本机生成 GPG 密钥失败或缺少 `KEY_CREATED` 指纹。
+    GenerationFailed {
+        /// 外部进程退出码（若有）。
+        exit_code: Option<i32>,
+    },
+
+    /// 本机导出 GPG 私钥失败或输出为空。
+    ExportFailed {
+        /// 外部进程退出码（若有）。
+        exit_code: Option<i32>,
+    },
+
+    /// 服务器 SSH 连接不可用或目标不是远端仓库。
+    RemoteUnavailable,
+
+    /// 服务器未安装 `gpg` 或所配置的 `gpg.program` 不可执行。
+    RemoteGpgUnavailable {
+        /// 远端进程退出码（若有）。
+        exit_code: Option<i32>,
+    },
+
+    /// 服务器 `gpg` 版本低于最低要求 `2.1.0`。
+    RemoteGpgOutdated {
+        /// 探测到的远端版本号。
+        version: FfiGnuPgVersion,
+    },
+
+    /// 向服务器导入私钥或核对远端签名私钥失败。
+    RemoteImportFailed {
+        /// 远端进程退出码（若有）。
+        exit_code: Option<i32>,
+    },
+
+    /// 远端私钥已确认导入，但写入 `ultimate` 信任度失败。
+    RemoteTrustFailed {
+        /// 远端进程退出码（若有）。
+        exit_code: Option<i32>,
+    },
+
+    /// 操作被协作取消。
+    Cancelled,
+}
+
+impl fmt::Display for FfiGpgKeyError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidInput { reason } => write!(formatter, "invalid GPG input ({reason:?})"),
+
+            Self::LocalGpgNotFound => formatter.write_str("local gpg program not found"),
+
+            Self::InvalidConfiguredLocalGpg { program } => {
+                write!(formatter, "invalid configured local gpg: {program}")
+            }
+
+            Self::LocalGpgOutdated { program, version } => {
+                write!(
+                    formatter,
+                    "local gpg {program} version {}.{}.{} is outdated",
+                    version.major, version.minor, version.patch
+                )
+            }
+
+            Self::GenerationFailed { exit_code } => {
+                format_ffi_gpg_exit_code(formatter, "failed to generate GPG key", *exit_code)
+            }
+
+            Self::ExportFailed { exit_code } => {
+                format_ffi_gpg_exit_code(formatter, "failed to export GPG key", *exit_code)
+            }
+
+            Self::RemoteUnavailable => formatter.write_str("remote repository unavailable"),
+
+            Self::RemoteGpgUnavailable { exit_code } => {
+                format_ffi_gpg_exit_code(formatter, "remote gpg unavailable", *exit_code)
+            }
+
+            Self::RemoteGpgOutdated { version } => {
+                write!(
+                    formatter,
+                    "remote gpg version {}.{}.{} is outdated",
+                    version.major, version.minor, version.patch
+                )
+            }
+
+            Self::RemoteImportFailed { exit_code } => format_ffi_gpg_exit_code(
+                formatter,
+                "failed to import GPG key to remote",
+                *exit_code,
+            ),
+
+            Self::RemoteTrustFailed { exit_code } => format_ffi_gpg_exit_code(
+                formatter,
+                "failed to configure remote GPG key trust",
+                *exit_code,
+            ),
+
+            Self::Cancelled => formatter.write_str("GPG key operation cancelled"),
+        }
+    }
+}
+
+/// 按结构化退出码格式输出 FFI GPG 错误说明。
+fn format_ffi_gpg_exit_code(
+    formatter: &mut fmt::Formatter<'_>,
+    message: &str,
+    exit_code: Option<i32>,
+) -> fmt::Result {
+    match exit_code {
+        Some(code) => write!(formatter, "{message} (exit code {code})"),
+        None => formatter.write_str(message),
+    }
+}
+
+impl std::error::Error for FfiGpgKeyError {}
+
+impl From<GpgKeyError> for FfiGpgKeyError {
+    fn from(error: GpgKeyError) -> Self {
+        match error {
+            GpgKeyError::InvalidInput { reason } => Self::InvalidInput {
+                reason: reason.into(),
+            },
+
+            GpgKeyError::LocalGpgNotFound => Self::LocalGpgNotFound,
+
+            GpgKeyError::InvalidConfiguredLocalGpg { program } => {
+                Self::InvalidConfiguredLocalGpg { program }
+            }
+
+            GpgKeyError::LocalGpgOutdated { program, version } => Self::LocalGpgOutdated {
+                program,
+                version: version.into(),
+            },
+
+            GpgKeyError::GenerationFailed { exit_code } => Self::GenerationFailed { exit_code },
+
+            GpgKeyError::ExportFailed { exit_code } => Self::ExportFailed { exit_code },
+
+            GpgKeyError::RemoteUnavailable => Self::RemoteUnavailable,
+
+            GpgKeyError::RemoteGpgUnavailable { exit_code } => {
+                Self::RemoteGpgUnavailable { exit_code }
+            }
+
+            GpgKeyError::RemoteGpgOutdated { version } => Self::RemoteGpgOutdated {
+                version: version.into(),
+            },
+
+            GpgKeyError::RemoteImportFailed { exit_code } => Self::RemoteImportFailed { exit_code },
+
+            GpgKeyError::RemoteTrustFailed { exit_code } => Self::RemoteTrustFailed { exit_code },
+
+            GpgKeyError::Cancelled => Self::Cancelled,
         }
     }
 }

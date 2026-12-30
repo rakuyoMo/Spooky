@@ -858,6 +858,158 @@ fn missing_executable_returns_launch_failed_without_leaking_arguments() {
 }
 
 #[test]
+fn piped_secret_stdin_redacts_debug_output() {
+    use crate::foundation::SecretBytes;
+
+    let stdin = ProcessStdin::PipedSecret(SecretBytes::from_string("super-secret-pass".to_owned()));
+    let debug_text = format!("{stdin:?}");
+
+    assert_eq!(debug_text, "PipedSecret([REDACTED])");
+    assert!(!debug_text.contains("super-secret-pass"));
+}
+
+#[cfg(unix)]
+#[test]
+fn piped_secret_stdin_uses_anonymous_pipe_handles_broken_pipe_and_cancellation() {
+    use crate::foundation::SecretBytes;
+
+    // 1. 核对子进程收到的标准输入是匿名内存管道（FIFO）而非落盘临时文件，且超管道缓冲的大数据完整送达。
+    let mut payload = Vec::with_capacity(200 * 1024);
+    payload.extend_from_slice(b"Passphrase: secret\x00line\n");
+    payload.resize(200 * 1024, b'S');
+
+    let mut pipe_req = base_request(
+        "/usr/bin/perl",
+        vec![
+            "-e".to_owned(),
+            "die 'stdin is not a pipe' unless -p STDIN; binmode STDIN; binmode STDOUT; local $/; print <STDIN>;"
+                .to_owned(),
+        ],
+    );
+    pipe_req.stdin = ProcessStdin::PipedSecret(SecretBytes::new(payload.clone()));
+
+    let pipe_res = runtime().block_on(execute_local_process(pipe_req, CancelToken::new(), None));
+
+    assert_eq!(
+        pipe_res.termination,
+        Some(ProcessTerminationStatus::Exited(0))
+    );
+    assert_eq!(pipe_res.failure_kind, ProcessFailureKind::None);
+    assert_eq!(pipe_res.stdout, payload);
+
+    // 2. 空敏感输入绑定空设备，子进程立即读到 EOF。
+    let mut empty_req = base_request("/bin/cat", Vec::new());
+    empty_req.stdin = ProcessStdin::PipedSecret(SecretBytes::new(Vec::new()));
+
+    let empty_res = runtime().block_on(execute_local_process(empty_req, CancelToken::new(), None));
+
+    assert_eq!(
+        empty_res.termination,
+        Some(ProcessTerminationStatus::Exited(0))
+    );
+    assert!(empty_res.stdout.is_empty());
+
+    // 3. 子进程提前关闭 stdin 并以非零退出码退出时，容忍 BrokenPipe 并原样返回子进程退出码与 stderr。
+    let mut broken_req = base_request(
+        "/bin/sh",
+        vec![
+            "-c".to_owned(),
+            "exec 0<&-; printf 'early-reject' >&2; exit 9".to_owned(),
+        ],
+    );
+    broken_req.stdin = ProcessStdin::PipedSecret(SecretBytes::new(vec![b'P'; 1024 * 1024]));
+
+    let broken_res =
+        runtime().block_on(execute_local_process(broken_req, CancelToken::new(), None));
+
+    assert_eq!(
+        broken_res.termination,
+        Some(ProcessTerminationStatus::Exited(9))
+    );
+    assert!(!broken_res.is_cancelled);
+    assert_eq!(broken_res.failure_kind, ProcessFailureKind::None);
+    assert_eq!(broken_res.stderr, b"early-reject");
+
+    // 4. 写任务阻塞在满管道期间收到取消信号时，立即中止写任务并回收子进程树。
+    runtime().block_on(async {
+        let sink = Arc::new(RecordingSink::default());
+        let token = CancelToken::new();
+
+        let mut cancel_req = base_request(
+            "/bin/sh",
+            vec![
+                "-c".to_owned(),
+                "printf 'READY:%s\\n' \"$$\"; sleep 30".to_owned(),
+            ],
+        );
+        cancel_req.stdin = ProcessStdin::PipedSecret(SecretBytes::new(vec![b'X'; 1024 * 1024]));
+        cancel_req.cancellation_grace_ms = 100;
+
+        let exec_sink = Arc::clone(&sink) as Arc<dyn ProcessOutputSink>;
+        let exec_token = token.clone();
+        let handle = tokio::spawn(async move {
+            execute_local_process(cancel_req, exec_token, Some(exec_sink)).await
+        });
+
+        let pid = wait_for_pid_line(&sink, "READY:").await;
+        token.cancel();
+
+        let res = handle
+            .await
+            .expect("piped secret cancel join should succeed");
+        assert!(res.is_cancelled);
+        assert_eq!(res.termination, None);
+        assert!(is_pid_gone(pid));
+    });
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_piped_secret_stdin_delivers_payload_and_tolerates_early_exit() {
+    use crate::foundation::SecretBytes;
+
+    let payload = b"Passphrase: win-secret\x00end\n".to_vec();
+
+    let mut pipe_req = base_request(
+        "powershell.exe",
+        vec![
+            "-NoProfile".to_owned(),
+            "-NonInteractive".to_owned(),
+            "-Command".to_owned(),
+            "[Console]::OpenStandardInput().CopyTo([Console]::OpenStandardOutput())".to_owned(),
+        ],
+    );
+    pipe_req.stdin = ProcessStdin::PipedSecret(SecretBytes::new(payload.clone()));
+
+    let pipe_res = runtime().block_on(execute_local_process(pipe_req, CancelToken::new(), None));
+
+    assert_eq!(
+        pipe_res.termination,
+        Some(ProcessTerminationStatus::Exited(0))
+    );
+    assert_eq!(pipe_res.failure_kind, ProcessFailureKind::None);
+    assert_eq!(pipe_res.stdout, payload);
+
+    let mut early_req = base_request(
+        "cmd.exe",
+        vec![
+            "/C".to_owned(),
+            "echo early-reject>&2 & exit /B 9".to_owned(),
+        ],
+    );
+    early_req.stdin = ProcessStdin::PipedSecret(SecretBytes::new(vec![b'P'; 512 * 1024]));
+
+    let early_res = runtime().block_on(execute_local_process(early_req, CancelToken::new(), None));
+
+    assert_eq!(
+        early_res.termination,
+        Some(ProcessTerminationStatus::Exited(9))
+    );
+    assert!(!early_res.is_cancelled);
+    assert_eq!(early_res.failure_kind, ProcessFailureKind::None);
+}
+
+#[test]
 fn windows_path_resolution_ignores_extensionless_posix_scripts() {
     use crate::process::platform::{TargetPlatform, resolve_executable_for};
 

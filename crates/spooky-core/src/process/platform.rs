@@ -138,16 +138,30 @@ pub fn resolve_executable(
     search_path: Option<&str>,
     pathext: Option<&str>,
 ) -> Option<PathBuf> {
-    resolve_executable_for(
-        program,
-        search_path,
-        pathext,
-        current_platform(),
-        is_executable_file,
-    )
+    let platform = current_platform();
+
+    resolve_executable_for(program, search_path, pathext, platform, |path| {
+        is_executable_file_with_pathext(path, pathext, platform)
+    })
 }
 
-/// 按指定平台规则与自定义可执行性判定回调查找可执行文件路径。
+/// 在当前平台按给定的目录列表与 `PATHEXT` 查找可执行文件路径。
+///
+/// 目录条目按元素逐一拼接而不经 `PATH` 分隔符二次切分，避免 Unix 目录名含 `:` 时被误拆；
+/// 当 `search_dirs` 为空切片时仅解析含路径分隔符或盘符的显式路径，裸命令名严格返回 `None`。
+pub fn resolve_executable_in_dirs(
+    program: &str,
+    search_dirs: &[String],
+    pathext: Option<&str>,
+) -> Option<PathBuf> {
+    let platform = current_platform();
+
+    resolve_executable_in_dirs_for(program, search_dirs, pathext, platform, |path| {
+        is_executable_file_with_pathext(path, pathext, platform)
+    })
+}
+
+/// 按指定平台规则与自定义可执行性判定回调查找 `PATH` 字符串中的可执行文件路径。
 pub fn resolve_executable_for<F>(
     program: &str,
     search_path: Option<&str>,
@@ -163,11 +177,49 @@ where
     }
 
     match platform {
-        TargetPlatform::Unix => resolve_unix_executable(program, search_path, &mut is_executable),
+        TargetPlatform::Unix => resolve_unix_executable_in_iter(
+            program,
+            search_path.into_iter().flat_map(|value| value.split(':')),
+            &mut is_executable,
+        ),
 
-        TargetPlatform::Windows => {
-            resolve_windows_executable(program, search_path, pathext, &mut is_executable)
-        }
+        TargetPlatform::Windows => resolve_windows_executable_in_iter(
+            program,
+            search_path.into_iter().flat_map(|value| value.split(';')),
+            pathext,
+            &mut is_executable,
+        ),
+    }
+}
+
+/// 按指定平台规则与自定义可执行性判定回调在给定目录切片中查找可执行文件路径。
+pub fn resolve_executable_in_dirs_for<F>(
+    program: &str,
+    search_dirs: &[String],
+    pathext: Option<&str>,
+    platform: TargetPlatform,
+    mut is_executable: F,
+) -> Option<PathBuf>
+where
+    F: FnMut(&Path) -> bool,
+{
+    if program.is_empty() {
+        return None;
+    }
+
+    match platform {
+        TargetPlatform::Unix => resolve_unix_executable_in_iter(
+            program,
+            search_dirs.iter().map(String::as_str),
+            &mut is_executable,
+        ),
+
+        TargetPlatform::Windows => resolve_windows_executable_in_iter(
+            program,
+            search_dirs.iter().map(String::as_str),
+            pathext,
+            &mut is_executable,
+        ),
     }
 }
 
@@ -208,13 +260,14 @@ pub fn trim_trailing_line_endings(input: &str) -> &str {
     input.trim_end_matches(['\r', '\n'])
 }
 
-/// 在类 Unix 平台上解析裸程序名或含斜杠的路径。
-fn resolve_unix_executable<F>(
+/// 在类 Unix 平台上按目录序列解析裸程序名或含斜杠的路径。
+fn resolve_unix_executable_in_iter<'a, I, F>(
     program: &str,
-    search_path: Option<&str>,
+    directories: I,
     is_executable: &mut F,
 ) -> Option<PathBuf>
 where
+    I: IntoIterator<Item = &'a str>,
     F: FnMut(&Path) -> bool,
 {
     if program.contains('/') {
@@ -227,9 +280,7 @@ where
         return None;
     }
 
-    let path_var = search_path?;
-
-    for directory in path_var.split(':') {
+    for directory in directories {
         if directory.is_empty() {
             continue;
         }
@@ -244,37 +295,32 @@ where
     None
 }
 
-/// 在 Windows 平台上结合 `PATHEXT` 与目录列表解析可执行文件。
-fn resolve_windows_executable<F>(
+/// 在 Windows 平台上结合 `PATHEXT` 与目录序列解析可执行文件。
+fn resolve_windows_executable_in_iter<'a, I, F>(
     program: &str,
-    search_path: Option<&str>,
+    directories: I,
     pathext: Option<&str>,
     is_executable: &mut F,
 ) -> Option<PathBuf>
 where
+    I: IntoIterator<Item = &'a str>,
     F: FnMut(&Path) -> bool,
 {
     let extensions = parse_pathext(pathext);
-    let explicit_extension = windows_extension(program);
-    let has_pathext_extension = explicit_extension.is_some_and(|ext| {
-        extensions
-            .iter()
-            .any(|candidate| candidate.eq_ignore_ascii_case(ext))
-    });
+    let has_extension = windows_extension(program).is_some();
+    let has_pathext_extension = has_windows_pathext_extension(program, &extensions);
 
     if is_windows_explicit_path(program) {
         return probe_windows_candidate(
             program,
-            explicit_extension.is_some(),
+            has_extension,
             has_pathext_extension,
             &extensions,
             is_executable,
         );
     }
 
-    let path_var = search_path?;
-
-    for raw_directory in path_var.split(';') {
+    for raw_directory in directories {
         let directory = strip_wrapping_quotes(raw_directory.trim());
 
         if directory.is_empty() {
@@ -285,7 +331,7 @@ where
 
         if let Some(found) = probe_windows_candidate(
             &base,
-            explicit_extension.is_some(),
+            has_extension,
             has_pathext_extension,
             &extensions,
             is_executable,
@@ -335,22 +381,28 @@ where
     None
 }
 
-/// 解析 Windows `PATHEXT` 列表；为空时回退默认值并补全前导点号。
+/// 解析 Windows `PATHEXT` 列表；剥离首尾空白与双引号并按单段扩展名不变量过滤无效项，
+/// 为空时回退默认值，补全前导点号并按大小写不敏感保序去重。
 fn parse_pathext(pathext: Option<&str>) -> Vec<String> {
     let mut parsed = Vec::new();
 
     if let Some(raw) = pathext {
         for item in raw.split(';') {
-            let trimmed = item.trim();
+            let cleaned = item.trim_matches(|ch: char| ch.is_whitespace() || ch == '"');
+            let body = cleaned.strip_prefix('.').unwrap_or(cleaned);
 
-            if trimmed.is_empty() {
+            // 与 `windows_extension` 的 `rfind('.')` 单段扩展名不变量一致，拒绝空体、多点、尾点、路径分隔符与内嵌引号。
+            if body.is_empty() || body.contains(['.', '/', '\\', '"']) {
                 continue;
             }
 
-            if trimmed.starts_with('.') {
-                parsed.push(trimmed.to_owned());
-            } else {
-                parsed.push(format!(".{trimmed}"));
+            let normalized = format!(".{body}");
+
+            if !parsed
+                .iter()
+                .any(|existing: &String| existing.eq_ignore_ascii_case(&normalized))
+            {
+                parsed.push(normalized);
             }
         }
     }
@@ -363,6 +415,15 @@ fn parse_pathext(pathext: Option<&str>) -> Vec<String> {
     }
 
     parsed
+}
+
+/// 判断 Windows 路径的文件名末尾是否已带有属于 `extensions` 的可执行扩展名（不区分大小写）。
+fn has_windows_pathext_extension(path: &str, extensions: &[String]) -> bool {
+    windows_extension(path).is_some_and(|ext| {
+        extensions
+            .iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(ext))
+    })
 }
 
 /// 判断 Windows 路径条目是否经过引号与尾部斜杠标准化后的表现。
@@ -439,23 +500,62 @@ fn lookup_current_env(name: &str, platform: TargetPlatform) -> Option<String> {
     }
 }
 
-/// 判断本机路径是否指向存在且可执行的文件。
-fn is_executable_file(path: &Path) -> bool {
+/// 判断本机路径在当前平台下是否指向存在且可执行的文件。
+pub fn is_executable_file(path: &Path) -> bool {
+    let pathext = current_windows_pathext();
+
+    is_executable_file_with_pathext(path, pathext.as_deref(), current_platform())
+}
+
+/// 按指定平台与 `PATHEXT` 规则判断本机路径是否指向存在且可执行的文件。
+///
+/// Windows 模式下复用 `parse_pathext` 校验扩展名，`PATHEXT` 缺失或为空字符串时统一回退 `DEFAULT_PATHEXT`。
+pub fn is_executable_file_with_pathext(
+    path: &Path,
+    pathext: Option<&str>,
+    platform: TargetPlatform,
+) -> bool {
     let Ok(metadata) = std::fs::metadata(path) else {
         return false;
     };
 
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-
-        metadata.is_file() && (metadata.permissions().mode() & 0o111) != 0
+    if !metadata.is_file() {
+        return false;
     }
 
-    #[cfg(not(unix))]
-    {
-        metadata.is_file()
+    match platform {
+        TargetPlatform::Unix => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+
+                (metadata.permissions().mode() & 0o111) != 0
+            }
+
+            #[cfg(not(unix))]
+            {
+                true
+            }
+        }
+
+        TargetPlatform::Windows => {
+            let extensions = parse_pathext(pathext);
+
+            has_windows_pathext_extension(&path.to_string_lossy(), &extensions)
+        }
     }
+}
+
+/// 仅在 Windows 目标下读取当前进程 `PATHEXT` 环境变量。
+#[cfg(windows)]
+fn current_windows_pathext() -> Option<String> {
+    std::env::var("PATHEXT").ok()
+}
+
+/// 非 Windows 目标下返回 `None`，避免无意义的环境变量查询。
+#[cfg(not(windows))]
+fn current_windows_pathext() -> Option<String> {
+    None
 }
 
 #[cfg(test)]
@@ -856,5 +956,242 @@ mod tests {
         ));
 
         assert_eq!(trim_trailing_line_endings("hello\r\n\n\r"), "hello");
+    }
+
+    #[test]
+    fn resolve_executable_in_dirs_handles_colon_dirs_empty_pathext_and_no_cwd_fallback() {
+        // 1. Unix 目录名含 `:` 时按元素拼接，不经 `:` 二次拆分。
+        let colon_dir = "/tmp/spooky:dir/bin".to_owned();
+        let unix_files: HashSet<PathBuf> = [
+            PathBuf::from("/tmp/spooky:dir/bin/gpg2"),
+            PathBuf::from("gpg"),
+        ]
+        .into_iter()
+        .collect();
+
+        assert_eq!(
+            resolve_executable_in_dirs_for(
+                "gpg2",
+                std::slice::from_ref(&colon_dir),
+                None,
+                TargetPlatform::Unix,
+                |path| unix_files.contains(path),
+            ),
+            Some(PathBuf::from("/tmp/spooky:dir/bin/gpg2"))
+        );
+
+        // 空搜索目录与非命中搜索目录均绝不回退探测当前工作目录的裸命令名。
+        assert_eq!(
+            resolve_executable_in_dirs_for("gpg", &[], None, TargetPlatform::Unix, |path| {
+                unix_files.contains(path)
+            }),
+            None
+        );
+
+        assert_eq!(
+            resolve_executable_in_dirs_for(
+                "gpg",
+                &["/opt/empty".to_owned()],
+                None,
+                TargetPlatform::Unix,
+                |path| unix_files.contains(path),
+            ),
+            None
+        );
+
+        // 2. Windows `PATHEXT=""` 时回退 `DEFAULT_PATHEXT`，显式无后缀路径与搜索目录裸名均正常命中。
+        let win_exe_files = ["C:/GnuPG/bin/gpg.exe", r"C:\Tools\gpg.cmd", "gpg.exe"];
+
+        let is_win_exe = |path: &Path| {
+            let candidate = path.to_string_lossy();
+
+            win_exe_files
+                .iter()
+                .any(|entry| entry.eq_ignore_ascii_case(&candidate))
+        };
+
+        assert_eq!(
+            resolve_executable_in_dirs_for(
+                "C:/GnuPG/bin/gpg",
+                &[],
+                Some(""),
+                TargetPlatform::Windows,
+                is_win_exe,
+            ),
+            Some(PathBuf::from("C:/GnuPG/bin/gpg.EXE"))
+        );
+
+        assert_eq!(
+            resolve_executable_in_dirs_for(
+                "gpg",
+                &[r"C:\Tools".to_owned()],
+                Some(""),
+                TargetPlatform::Windows,
+                is_win_exe,
+            ),
+            Some(PathBuf::from(r"C:\Tools\gpg.CMD"))
+        );
+
+        // 空搜索目录时 Windows 裸命令同样绝不命中 CWD 中的 `gpg.exe`。
+        assert_eq!(
+            resolve_executable_in_dirs_for(
+                "gpg",
+                &[],
+                Some(""),
+                TargetPlatform::Windows,
+                is_win_exe,
+            ),
+            None
+        );
+
+        // `PATHEXT` 去重保序且空值与纯分隔符回退默认值。
+        assert_eq!(
+            parse_pathext(Some("")),
+            vec![".COM", ".EXE", ".BAT", ".CMD"]
+        );
+        assert_eq!(
+            parse_pathext(Some(" ; ; ")),
+            vec![".COM", ".EXE", ".BAT", ".CMD"]
+        );
+        assert_eq!(
+            parse_pathext(Some("CMD;.EXE;bat;.cmd;  ")),
+            vec![".CMD", ".EXE", ".bat"]
+        );
+    }
+
+    #[test]
+    fn is_executable_file_with_pathext_enforces_windows_default_fallback() {
+        let dir =
+            std::env::temp_dir().join(format!("spooky-platform-pathext-{}", std::process::id()));
+
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp test dir");
+
+        let gpg_exe = dir.join("gpg.exe");
+        let gpg_cmd = dir.join("gpg.cmd");
+        let gpg_bat = dir.join("gpg.bat");
+        let gpg_com = dir.join("gpg.com");
+        let gpg_noext = dir.join("gpg");
+        let gpg_txt = dir.join("gpg.txt");
+
+        for file in [&gpg_exe, &gpg_cmd, &gpg_bat, &gpg_com, &gpg_noext, &gpg_txt] {
+            std::fs::write(file, b"stub").expect("write temp stub file");
+        }
+
+        // `PATHEXT=""` 与未设置时均回退默认扩展名列表，准确接受 `.exe` / `.cmd` / `.bat` / `.com` 并拒绝无后缀与 `.txt`。
+        for pathext in [None, Some(""), Some(" ; ")] {
+            assert!(is_executable_file_with_pathext(
+                &gpg_exe,
+                pathext,
+                TargetPlatform::Windows
+            ));
+            assert!(is_executable_file_with_pathext(
+                &gpg_cmd,
+                pathext,
+                TargetPlatform::Windows
+            ));
+            assert!(is_executable_file_with_pathext(
+                &gpg_bat,
+                pathext,
+                TargetPlatform::Windows
+            ));
+            assert!(is_executable_file_with_pathext(
+                &gpg_com,
+                pathext,
+                TargetPlatform::Windows
+            ));
+            assert!(!is_executable_file_with_pathext(
+                &gpg_noext,
+                pathext,
+                TargetPlatform::Windows
+            ));
+            assert!(!is_executable_file_with_pathext(
+                &gpg_txt,
+                pathext,
+                TargetPlatform::Windows
+            ));
+            assert!(!is_executable_file_with_pathext(
+                &dir,
+                pathext,
+                TargetPlatform::Windows
+            ));
+        }
+
+        // 自定义 `PATHEXT` 仅接受列表中的扩展名。
+        assert!(is_executable_file_with_pathext(
+            &gpg_cmd,
+            Some("cmd"),
+            TargetPlatform::Windows
+        ));
+        assert!(!is_executable_file_with_pathext(
+            &gpg_exe,
+            Some("cmd"),
+            TargetPlatform::Windows
+        ));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_pathext_strips_quotes_skips_bare_dot_and_falls_back_to_default() {
+        // 含首尾双引号与夹空格多层引号的条目应统一剥离并保持顺序去重。
+        assert_eq!(
+            parse_pathext(Some("\".EXE\";\".CMD\"")),
+            vec![".EXE", ".CMD"]
+        );
+        assert_eq!(
+            parse_pathext(Some("\" .BAT \";\".exe\";\"EXE\"")),
+            vec![".BAT", ".exe"]
+        );
+        assert_eq!(
+            parse_pathext(Some("\" \".EXE\" \";\" \".\" \"")),
+            vec![".EXE"]
+        );
+
+        // 空引号、纯点号、多点、尾点、双前导点与含路径分隔符 / 内嵌引号的非法条目均须跳过并回退 `DEFAULT_PATHEXT`。
+        assert_eq!(
+            parse_pathext(Some("\"\"")),
+            vec![".COM", ".EXE", ".BAT", ".CMD"]
+        );
+        assert_eq!(
+            parse_pathext(Some(".; ;\".\"")),
+            vec![".COM", ".EXE", ".BAT", ".CMD"]
+        );
+        assert_eq!(
+            parse_pathext(Some(
+                "..;...;.EXE.;..EXE;\" \".\" \";.EXE/bad;.EXE\\bad;.EX\"E"
+            )),
+            vec![".COM", ".EXE", ".BAT", ".CMD"]
+        );
+
+        // 各类带引号与全非法条目 `PATHEXT` 在 Windows 规则下均能正确匹配 `gpg.exe`。
+        let win_exe_files = [r"C:\GnuPG\bin\gpg.exe"];
+        let is_win_exe = |path: &Path| {
+            let candidate = path.to_string_lossy();
+
+            win_exe_files
+                .iter()
+                .any(|entry| entry.eq_ignore_ascii_case(&candidate))
+        };
+
+        for pathext in [
+            Some("\".EXE\";\".CMD\""),
+            Some("\" \".EXE\" \""),
+            Some("\"\""),
+            Some(".; ;\".\""),
+            Some("..;...;.EXE.;..EXE;\" \".\" \""),
+        ] {
+            assert_eq!(
+                resolve_executable_in_dirs_for(
+                    "gpg",
+                    &[r"C:\GnuPG\bin".to_owned()],
+                    pathext,
+                    TargetPlatform::Windows,
+                    is_win_exe,
+                ),
+                Some(PathBuf::from(r"C:\GnuPG\bin\gpg.EXE")),
+                "expected gpg.exe to match under PATHEXT={pathext:?}"
+            );
+        }
     }
 }

@@ -245,6 +245,10 @@ final class RepositorySession {
     /// 当前窗口的写操作任务。
     private(set) var writeTask: Task<Void, Never>? = nil
 
+    /// 当前窗口正在执行的写操作登记，用于按对象身份精准取消指定写任务。
+    @ObservationIgnored
+    private(set) var activeWrite: RepositoryWrite? = nil
+
     /// 当前主视图；切换视图时清空搜索，过滤不会在看不到搜索框内容的视图里生效。
     var activeView = RepositoryView.workingCopy {
         didSet {
@@ -561,6 +565,7 @@ extension RepositorySession {
         diffTask?.cancel()
         contextTask?.cancel()
         writeTask = nil
+        activeWrite = nil
         diffTask = nil
         contextTask = nil
         context = nil
@@ -665,6 +670,36 @@ extension RepositorySession {
 // MARK: - Write Execution
 
 extension RepositorySession {
+    /// 写操作异常收尾：推送取消或失败状态，并在远端断线或真实失败时同步清理该仓库排队写入。
+    private static func handleWriteFailure(
+        _ error: any Error,
+        descriptor: OperationDescriptor,
+        write: RepositoryWrite,
+        repository: RepositoryLocation,
+        engine: SpookyEngine,
+        continuation: AsyncStream<ActivityEvent>.Continuation
+    ) -> Bool {
+        let cancelled =
+            Task.isCancelled || error is CancellationError
+                || ((error as? GitError)?.isCancelled ?? false)
+
+        continuation.yield(.status(cancelled ? .cancelled : .failed))
+
+        // 失败的类别在 reportWriteFailure 归类后记录，这里只记取消
+        if cancelled {
+            Self.logger.info("写操作已取消：\(descriptor.logName, privacy: .public)")
+        }
+
+        // 遇到远端连接中断或未确认取消时，无论任务是否已取消或代次是否变化，均须立即清空该仓排队写入。
+        if error is RemoteConnectionError {
+            engine.writeQueue.disconnected(repository)
+        } else if !cancelled {
+            engine.writeQueue.failed(write)
+        }
+
+        return cancelled
+    }
+
     /// 开始执行一个写操作：取消刷新、挂起各视图的读取，执行动作并记进 Activity；结束后刷新，再轮到队列里的下一项。
     ///
     /// - Parameters:
@@ -688,6 +723,7 @@ extension RepositorySession {
         let (events, continuation) = AsyncStream<ActivityEvent>.makeStream()
         let descriptor = operation.operation
         let success = operation.success
+        let completion = operation.completion
 
         Self.logger.info("写操作开始：\(descriptor.logName, privacy: .public)")
 
@@ -700,7 +736,10 @@ extension RepositorySession {
         let recorded = recordingUndo(checked, operation: descriptor, target: operation.target, recording: operation.undo)
         let collector = collect(events, into: record, request: request)
 
+        activeWrite = write
         writeTask = Task { [weak self, engine] in
+            var succeeded = false
+
             // 状态与失败说明同样经流送出，落在最后一条记录上
             do {
                 let context = WriteContext(send: { continuation.yield($0) })
@@ -711,23 +750,19 @@ extension RepositorySession {
                     "写操作\(Task.isCancelled ? "已取消" : "完成", privacy: .public)：\(descriptor.logName, privacy: .public)"
                 )
 
-                if let self, generation == request, !Task.isCancelled { success?() }
-            } catch {
-                let cancelled =
-                    Task.isCancelled || error is CancellationError
-                        || ((error as? GitError)?.isCancelled ?? false)
-
-                continuation.yield(.status(cancelled ? .cancelled : .failed))
-
-                // 失败的类别在 reportWriteFailure 归类后记录，这里只记取消
-                if cancelled { Self.logger.info("写操作已取消：\(descriptor.logName, privacy: .public)") }
-
-                // 遇到远端连接中断或未确认取消时，无论任务是否已取消或代次是否变化，均须立即清空该仓排队写入。
-                if error is RemoteConnectionError {
-                    engine.writeQueue.disconnected(repository)
-                } else if !cancelled {
-                    engine.writeQueue.failed(write)
+                if let self, generation == request, !Task.isCancelled {
+                    succeeded = true
+                    success?()
                 }
+            } catch {
+                let cancelled = Self.handleWriteFailure(
+                    error,
+                    descriptor: descriptor,
+                    write: write,
+                    repository: repository,
+                    engine: engine,
+                    continuation: continuation
+                )
 
                 if let self, generation == request { reportFailure(error, cancelled) }
             }
@@ -741,6 +776,7 @@ extension RepositorySession {
             finished?(repository)
             self?.endWriting(request: request)
             engine.writeQueue.finish(write)
+            completion?(succeeded)
         }
 
         let task = writeTask
@@ -790,6 +826,7 @@ extension RepositorySession {
         isWriting = false
         workspaceProgress = nil
         writeTask = nil
+        activeWrite = nil
         bumpEngineRevision()
 
         refresh(full: true)

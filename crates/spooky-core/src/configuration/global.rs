@@ -1,15 +1,19 @@
 //! 本机全局 Git 配置的解析、路径定位与异步读写。
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use crate::git::{GitExecutionOptions, GitRunner};
 use crate::runtime::CancelToken;
 
-use super::records::{config_non_empty, parse_config_boolean, parse_config_records_matching};
+use super::batch::{ConfigScope, apply_config_batch};
+use super::records::{
+    config_non_empty, config_trimmed_non_empty, parse_config_boolean, parse_config_records_raw,
+};
 use super::{ConfigurationError, SigningFormat};
 
 /// 读取本机全局 Git 配置时传入 `--get-regexp` 的键名正则（匹配 Git 规范化后的小写键）。
-pub const GLOBAL_CONFIG_PATTERN: &str = "^(user\\.(name|email|signingkey)|commit\\.gpgsign|gpg\\.(format|program)|gpg\\.ssh\\.(program|allowedsignersfile))$";
+pub const GLOBAL_CONFIG_PATTERN: &str = "^(user\\.(name|email|signingkey)|commit\\.gpgsign|gpg\\.(format|program)|gpg\\.openpgp\\.program|gpg\\.ssh\\.(program|allowedsignersfile))$";
 
 /// 本机全局 Git 配置中设置页读写的提交人身份与签名配置快照。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -32,6 +36,12 @@ pub struct GlobalGitConfiguration {
     /// `gpg.program`；未配置时 Git 在 `PATH` 中查找 gpg。
     pub gpg_program: Option<String>,
 
+    /// `gpg.openpgp.program`；未配置时为 `None`。
+    pub gpg_openpgp_program: Option<String>,
+
+    /// 生效的 OpenPGP 签名程序：按配置出现顺序应用 `gpg.program` 与 `gpg.openpgp.program` 末项覆盖（空值或纯空白清除生效值）。
+    pub effective_gpg_program: Option<String>,
+
     /// `gpg.ssh.program`；未配置时 Git 使用 ssh-keygen。
     pub ssh_program: Option<String>,
 
@@ -39,11 +49,32 @@ pub struct GlobalGitConfiguration {
     pub allowed_signers_file: Option<String>,
 }
 
-/// 解析 `config --global --includes -z --get-regexp` 的标准输出；同键出现多次时以最后一个为准。
+/// 解析 `config --global --includes -z --get-regexp` 的标准输出；同键及同义 OpenPGP 程序键均按出现顺序以最后一个为准。
 pub fn parse_global_git_configuration(
     data: &[u8],
 ) -> Result<GlobalGitConfiguration, ConfigurationError> {
-    let values = parse_config_records_matching(data, is_global_config_key, "global config")?;
+    let entries = parse_config_records_raw(data, "global config")?;
+    let mut values: HashMap<String, Option<String>> = HashMap::with_capacity(entries.len());
+    let mut effective_gpg_program: Option<String> = None;
+
+    for entry in entries {
+        if !is_global_config_key(&entry.key) {
+            return Err(ConfigurationError::MalformedOutput {
+                context: "global config".to_owned(),
+            });
+        }
+
+        if matches!(entry.key.as_str(), "gpg.program" | "gpg.openpgp.program") {
+            effective_gpg_program = entry
+                .value
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned);
+        }
+
+        values.insert(entry.key, entry.value);
+    }
 
     let signing_format = values
         .get("gpg.format")
@@ -61,7 +92,9 @@ pub fn parse_global_git_configuration(
         signing_key: config_non_empty(values.get("user.signingkey")),
         signing_format,
         signs_commits,
-        gpg_program: config_non_empty(values.get("gpg.program")),
+        gpg_program: config_trimmed_non_empty(values.get("gpg.program")),
+        gpg_openpgp_program: config_trimmed_non_empty(values.get("gpg.openpgp.program")),
+        effective_gpg_program,
         ssh_program: config_non_empty(values.get("gpg.ssh.program")),
         allowed_signers_file: config_non_empty(values.get("gpg.ssh.allowedsignersfile")),
     })
@@ -134,55 +167,17 @@ pub async fn read_global_git_configuration(
     parse_global_git_configuration(&result.stdout)
 }
 
-/// 在同一写事务锁中依次写入或清除一组全局 Git 配置项；值为 `None` 时清除全部同名键（不存在不算失败）。
+/// 在同一写事务锁中依次写入或清除一组全局 Git 配置项；值为 `None` 时清除全部同名键（不存在不算失败），中途失败时按逆序回滚。
 pub async fn set_global_git_configuration(
     runner: &GitRunner,
     entries: &[(String, Option<String>)],
     cancel: CancelToken,
 ) -> Result<(), ConfigurationError> {
-    runner
-        .write_transaction(cancel.clone(), |scoped| async move {
-            for (key, value) in entries {
-                if let Some(val) = value {
-                    let args = vec![
-                        "config".to_owned(),
-                        "--global".to_owned(),
-                        "--replace-all".to_owned(),
-                        "--".to_owned(),
-                        key.clone(),
-                        val.clone(),
-                    ];
-
-                    scoped.run(&args, None, cancel.clone()).await?;
-                } else {
-                    let args = vec![
-                        "config".to_owned(),
-                        "--global".to_owned(),
-                        "--unset-all".to_owned(),
-                        "--".to_owned(),
-                        key.clone(),
-                    ];
-
-                    // 键本来就不存在时 `git config --unset-all` 以退出码 5 退出。
-                    let options = GitExecutionOptions {
-                        accepted_exit_codes: vec![0, 5],
-                        ..GitExecutionOptions::default()
-                    };
-
-                    scoped
-                        .execute(&args, None, &options, None, cancel.clone())
-                        .await?;
-                }
-            }
-
-            Ok(())
-        })
-        .await?;
-
+    apply_config_batch(runner, ConfigScope::Global, entries, cancel).await?;
     Ok(())
 }
 
-/// 精确校验是否属于 `GLOBAL_CONFIG_PATTERN` 覆盖的 8 个全局配置键。
+/// 精确校验是否属于 `GLOBAL_CONFIG_PATTERN` 覆盖的全局配置键。
 fn is_global_config_key(key: &str) -> bool {
     matches!(
         key,
@@ -192,6 +187,7 @@ fn is_global_config_key(key: &str) -> bool {
             | "commit.gpgsign"
             | "gpg.format"
             | "gpg.program"
+            | "gpg.openpgp.program"
             | "gpg.ssh.program"
             | "gpg.ssh.allowedsignersfile"
     )

@@ -25,6 +25,9 @@ public struct GlobalGitConfiguration: Sendable, Equatable {
         /// OpenPGP 签名程序。
         public static let gpgProgram = "gpg.program"
 
+        /// 显式 OpenPGP 签名程序（与 `gpg.program` 同义，按出现顺序覆盖）。
+        public static let gpgOpenpgpProgram = "gpg.openpgp.program"
+
         /// SSH 签名程序。
         public static let sshProgram = "gpg.ssh.program"
 
@@ -34,7 +37,7 @@ public struct GlobalGitConfiguration: Sendable, Equatable {
 
     /// 读取的键；`--get-regexp` 匹配的是 Git 规范化后的小写键名。
     package static let pattern = "^(user\\.(name|email|signingkey)|commit\\.gpgsign|gpg\\.(format|program)"
-        + "|gpg\\.ssh\\.(program|allowedsignersfile))$"
+        + "|gpg\\.openpgp\\.program|gpg\\.ssh\\.(program|allowedsignersfile))$"
 
     /// `user.name`；未配置时为 nil。
     public var userName: String?
@@ -54,6 +57,12 @@ public struct GlobalGitConfiguration: Sendable, Equatable {
     /// `gpg.program`；未配置时 Git 在 PATH 里找 gpg。
     public var gpgProgram: String?
 
+    /// `gpg.openpgp.program`；未配置时为 nil。
+    public var gpgOpenpgpProgram: String?
+
+    /// 生效的 OpenPGP 签名程序：按配置出现顺序应用 `gpg.program` 与 `gpg.openpgp.program` 末项覆盖（空值或纯空白清除生效值）。
+    public var effectiveGPGProgram: String?
+
     /// `gpg.ssh.program`；未配置时 Git 使用 ssh-keygen。
     public var sshProgram: String?
 
@@ -68,6 +77,8 @@ public struct GlobalGitConfiguration: Sendable, Equatable {
         signingFormat: SigningFormat? = nil,
         signsCommits: Bool = false,
         gpgProgram: String? = nil,
+        gpgOpenpgpProgram: String? = nil,
+        effectiveGPGProgram: String? = nil,
         sshProgram: String? = nil,
         allowedSignersFile: String? = nil
     ) {
@@ -77,6 +88,8 @@ public struct GlobalGitConfiguration: Sendable, Equatable {
         self.signingFormat = signingFormat
         self.signsCommits = signsCommits
         self.gpgProgram = gpgProgram
+        self.gpgOpenpgpProgram = gpgOpenpgpProgram
+        self.effectiveGPGProgram = effectiveGPGProgram
         self.sshProgram = sshProgram
         self.allowedSignersFile = allowedSignersFile
     }
@@ -90,6 +103,8 @@ public struct GlobalGitConfiguration: Sendable, Equatable {
             signingFormat: ffiConfig.signingFormat.map(SigningFormat.init(ffiFormat:)),
             signsCommits: ffiConfig.signsCommits,
             gpgProgram: ffiConfig.gpgProgram,
+            gpgOpenpgpProgram: ffiConfig.gpgOpenpgpProgram,
+            effectiveGPGProgram: ffiConfig.effectiveGpgProgram,
             sshProgram: ffiConfig.sshProgram,
             allowedSignersFile: ffiConfig.allowedSignersFile
         )

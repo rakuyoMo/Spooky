@@ -314,6 +314,41 @@ fn parses_global_configuration_and_resolves_file_paths() {
         GlobalGitConfiguration::default()
     );
 
+    // 同键先非空后置空 / 后置纯空白、跨键后置空值与纯空白值均清空 `effective_gpg_program` 与对应字段。
+    let cleared_same_key =
+        parse_global_git_configuration(b"gpg.program\n/opt/gpg\0gpg.program\n\0")
+            .expect("same key cleared");
+    assert_eq!(cleared_same_key.gpg_program, None);
+    assert_eq!(cleared_same_key.effective_gpg_program, None);
+
+    let whitespace_same_key =
+        parse_global_git_configuration(b"gpg.program\n/opt/gpg\0gpg.program\n   \t \0")
+            .expect("same key whitespace");
+    assert_eq!(whitespace_same_key.gpg_program, None);
+    assert_eq!(whitespace_same_key.effective_gpg_program, None);
+
+    let cross_key_cleared =
+        parse_global_git_configuration(b"gpg.program\n/opt/gpg\0gpg.openpgp.program\n\0")
+            .expect("cross key cleared");
+    assert_eq!(cross_key_cleared.gpg_program.as_deref(), Some("/opt/gpg"));
+    assert_eq!(cross_key_cleared.gpg_openpgp_program, None);
+    assert_eq!(cross_key_cleared.effective_gpg_program, None);
+
+    let cross_key_whitespace =
+        parse_global_git_configuration(b"gpg.openpgp.program\n/opt/openpgp\0gpg.program\n   \0")
+            .expect("cross key whitespace");
+    assert_eq!(cross_key_whitespace.gpg_program, None);
+    assert_eq!(
+        cross_key_whitespace.gpg_openpgp_program.as_deref(),
+        Some("/opt/openpgp")
+    );
+    assert_eq!(cross_key_whitespace.effective_gpg_program, None);
+
+    let whitespace_only =
+        parse_global_git_configuration(b"gpg.program\n   \0").expect("whitespace only");
+    assert_eq!(whitespace_only.gpg_program, None);
+    assert_eq!(whitespace_only.effective_gpg_program, None);
+
     for malformed in [
         b"user.name\nTruncated".as_slice(),
         b"core.editor\nvim\0".as_slice(),
@@ -409,6 +444,114 @@ fn parses_global_configuration_and_resolves_file_paths() {
         "--".to_owned(),
         "user.name".to_owned(),
     ]));
+}
+
+#[test]
+fn parses_global_gpg_openpgp_program_in_order() {
+    let only_openpgp = b"gpg.openpgp.program\n/opt/openpgp/gpg\0";
+    let parsed = parse_global_git_configuration(only_openpgp)
+        .expect("global config must accept gpg.openpgp.program");
+    assert_eq!(parsed.gpg_program, None);
+    assert_eq!(
+        parsed.gpg_openpgp_program.as_deref(),
+        Some("/opt/openpgp/gpg")
+    );
+    assert_eq!(
+        parsed.effective_gpg_program.as_deref(),
+        Some("/opt/openpgp/gpg")
+    );
+
+    // 与真实 Git 末项覆盖语义一致：openpgp 在前、gpg.program 在后时，后者生效。
+    let openpgp_then_legacy =
+        b"gpg.openpgp.program\n/opt/openpgp/gpg\0gpg.program\n/opt/legacy/gpg\0";
+    let parsed_legacy_last = parse_global_git_configuration(openpgp_then_legacy)
+        .expect("openpgp followed by gpg.program");
+    assert_eq!(
+        parsed_legacy_last.gpg_program.as_deref(),
+        Some("/opt/legacy/gpg")
+    );
+    assert_eq!(
+        parsed_legacy_last.gpg_openpgp_program.as_deref(),
+        Some("/opt/openpgp/gpg")
+    );
+    assert_eq!(
+        parsed_legacy_last.effective_gpg_program.as_deref(),
+        Some("/opt/legacy/gpg")
+    );
+
+    // gpg.program 在前、openpgp 在后时，openpgp 生效。
+    let legacy_then_openpgp =
+        b"gpg.program\n/opt/legacy/gpg\0gpg.openpgp.program\n/opt/openpgp/gpg\0";
+    let parsed_openpgp_last = parse_global_git_configuration(legacy_then_openpgp)
+        .expect("gpg.program followed by openpgp");
+    assert_eq!(
+        parsed_openpgp_last.effective_gpg_program.as_deref(),
+        Some("/opt/openpgp/gpg")
+    );
+
+    // 末尾空值按同槽末项覆盖语义清除生效路径，与真实 Git 一致。
+    let trailing_empty = b"gpg.program\n/opt/legacy/gpg\0gpg.openpgp.program\n\0";
+    let parsed_trailing_empty =
+        parse_global_git_configuration(trailing_empty).expect("trailing empty openpgp value");
+    assert_eq!(
+        parsed_trailing_empty.gpg_program.as_deref(),
+        Some("/opt/legacy/gpg")
+    );
+    assert_eq!(parsed_trailing_empty.gpg_openpgp_program, None);
+    assert_eq!(parsed_trailing_empty.effective_gpg_program, None);
+}
+
+#[tokio::test]
+async fn isolated_home_reads_gpg_openpgp_program_and_last_override() {
+    let home = IsolatedHome::new();
+    let runner = home.runner();
+    let cancel = CancelToken::new();
+
+    set_global_git_configuration(
+        &runner,
+        &[(
+            "gpg.openpgp.program".to_owned(),
+            Some("/opt/openpgp/gpg".to_owned()),
+        )],
+        cancel.clone(),
+    )
+    .await
+    .expect("set global gpg.openpgp.program");
+
+    let read_openpgp = read_global_git_configuration(&runner, cancel.clone())
+        .await
+        .expect("read global gpg.openpgp.program");
+    assert_eq!(read_openpgp.gpg_program, None);
+    assert_eq!(
+        read_openpgp.gpg_openpgp_program.as_deref(),
+        Some("/opt/openpgp/gpg")
+    );
+    assert_eq!(
+        read_openpgp.effective_gpg_program.as_deref(),
+        Some("/opt/openpgp/gpg")
+    );
+
+    // 在 ~/.gitconfig 中追加 gpg.program 后，Git 末项覆盖使其成为生效程序，同时不删除 gpg.openpgp.program。
+    set_global_git_configuration(
+        &runner,
+        &[("gpg.program".to_owned(), Some("/opt/legacy/gpg".to_owned()))],
+        cancel.clone(),
+    )
+    .await
+    .expect("set global gpg.program");
+
+    let read_both = read_global_git_configuration(&runner, cancel)
+        .await
+        .expect("read both gpg keys");
+    assert_eq!(read_both.gpg_program.as_deref(), Some("/opt/legacy/gpg"));
+    assert_eq!(
+        read_both.gpg_openpgp_program.as_deref(),
+        Some("/opt/openpgp/gpg")
+    );
+    assert_eq!(
+        read_both.effective_gpg_program.as_deref(),
+        Some("/opt/legacy/gpg")
+    );
 }
 
 #[tokio::test]
@@ -721,4 +864,518 @@ async fn repository_settings_reads_rule_files_and_updates_local_config() {
     assert_eq!(after_unset.signs_commits, None);
     assert_eq!(after_unset.signing_key.as_deref(), Some("GPGKEY99"));
     assert_eq!(after_unset.allowed_signers_file, None);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn set_local_configs_commits_atomically_and_rolls_back_on_partial_failure() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = TempGitRepo::new();
+    let base_runner = repo.runner();
+    let cancel = CancelToken::new();
+
+    // 预置既有 SSH 签名配置。
+    set_local_configs(
+        &base_runner,
+        &[
+            ("user.signingkey".to_owned(), Some("OLD_SSH_KEY".to_owned())),
+            ("gpg.format".to_owned(), Some("ssh".to_owned())),
+        ],
+        cancel.clone(),
+    )
+    .await
+    .expect("seed initial local signing config");
+
+    // 构造在写入 `gpg.format` 时强制失败的隔离 git 包装器，验证第二项失败会完整回滚第一项。
+    let wrapper_dir = repo.path().join(".spooky-test-bin");
+    std::fs::create_dir_all(&wrapper_dir).expect("create wrapper dir");
+    let wrapper_git = wrapper_dir.join("fail-gpg-format-git");
+    let real_git = find_git_executable();
+    let script = format!(
+        "#!/bin/sh\nset -eu\nfor arg in \"$@\"; do\n    if [ \"$arg\" = \"gpg.format\" ]; then\n        echo 'simulated format write failure' >&2\n        exit 2\n    fi\ndone\nexec '{}' \"$@\"\n",
+        real_git.replace('\'', "'\\''")
+    );
+    std::fs::write(&wrapper_git, script).expect("write failing git wrapper");
+    std::fs::set_permissions(&wrapper_git, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod failing git wrapper");
+
+    let failing_runner = base_runner.clone().with_fixed_settings(LocalGitSettings {
+        git_executable: wrapper_git.to_string_lossy().into_owned(),
+        ..LocalGitSettings::default()
+    });
+
+    let err = set_local_configs(
+        &failing_runner,
+        &[
+            (
+                "user.signingkey".to_owned(),
+                Some("NEW_GPG_FINGERPRINT".to_owned()),
+            ),
+            ("gpg.format".to_owned(), Some("openpgp".to_owned())),
+        ],
+        cancel.clone(),
+    )
+    .await
+    .expect_err("second entry failure must fail batch");
+    assert!(matches!(err, ConfigurationError::Execution(_)));
+
+    // 回滚后 `user.signingkey` 与 `gpg.format` 均保持原值，不残留撕裂状态。
+    let settings = read_repository_settings(&base_runner, cancel.clone())
+        .await
+        .expect("read settings after rollback");
+    assert_eq!(settings.signing_key.as_deref(), Some("OLD_SSH_KEY"));
+
+    let format_res = base_runner
+        .run(
+            &[
+                "config".to_owned(),
+                "--local".to_owned(),
+                "--get".to_owned(),
+                "gpg.format".to_owned(),
+            ],
+            None,
+            cancel.clone(),
+        )
+        .await
+        .expect("read gpg.format after rollback");
+    assert_eq!(String::from_utf8_lossy(&format_res).trim(), "ssh");
+
+    // 正常单事务批量写入同时落盘两项配置。
+    set_local_configs(
+        &base_runner,
+        &[
+            (
+                "user.signingkey".to_owned(),
+                Some("NEW_GPG_FINGERPRINT".to_owned()),
+            ),
+            ("gpg.format".to_owned(), Some("openpgp".to_owned())),
+        ],
+        cancel.clone(),
+    )
+    .await
+    .expect("atomic batch write should succeed");
+
+    let updated = read_repository_settings(&base_runner, cancel.clone())
+        .await
+        .expect("read updated settings");
+    assert_eq!(updated.signing_key.as_deref(), Some("NEW_GPG_FINGERPRINT"));
+
+    let updated_format = base_runner
+        .run(
+            &[
+                "config".to_owned(),
+                "--local".to_owned(),
+                "--get".to_owned(),
+                "gpg.format".to_owned(),
+            ],
+            None,
+            cancel,
+        )
+        .await
+        .expect("read updated gpg.format");
+    assert_eq!(String::from_utf8_lossy(&updated_format).trim(), "openpgp");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn rollback_aborts_key_restore_when_unset_all_fails_with_non_five_exit_code() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = TempGitRepo::new();
+    let base_runner = repo.runner();
+    let cancel = CancelToken::new();
+
+    // 预置原配置键，随后让第二项写入失败并在回滚的 `--unset-all` 上注入退出码 255（锁竞争）。
+    set_local_configs(
+        &base_runner,
+        &[
+            ("user.signingkey".to_owned(), Some("OLD_KEY".to_owned())),
+            ("gpg.format".to_owned(), Some("ssh".to_owned())),
+        ],
+        cancel.clone(),
+    )
+    .await
+    .expect("seed initial local config");
+
+    let wrapper_dir = repo.path().join(".spooky-rollback-unset-fail");
+    std::fs::create_dir_all(&wrapper_dir).expect("create wrapper dir");
+    let add_log = wrapper_dir.join("add-calls.log");
+    let wrapper_git = wrapper_dir.join("unset-fail-git");
+    let real_git = find_git_executable();
+
+    let script = format!(
+        "#!/bin/sh\n\
+set -eu\n\
+has_unset=0\n\
+has_add=0\n\
+has_format=0\n\
+for arg in \"$@\"; do\n\
+    if [ \"$arg\" = \"--unset-all\" ]; then has_unset=1; fi\n\
+    if [ \"$arg\" = \"--add\" ]; then has_add=1; fi\n\
+    if [ \"$arg\" = \"gpg.format\" ]; then has_format=1; fi\n\
+done\n\
+if [ \"$has_format\" = \"1\" ]; then\n\
+    echo 'simulated format failure' >&2\n\
+    exit 2\n\
+fi\n\
+if [ \"$has_unset\" = \"1\" ]; then\n\
+    echo 'error: could not lock config file .git/config: File exists' >&2\n\
+    exit 255\n\
+fi\n\
+if [ \"$has_add\" = \"1\" ]; then\n\
+    printf '%s\\n' \"$*\" >> '{}'\n\
+fi\n\
+exec '{}' \"$@\"\n",
+        add_log.to_string_lossy().replace('\'', "'\\''"),
+        real_git.replace('\'', "'\\''"),
+    );
+
+    std::fs::write(&wrapper_git, script).expect("write unset-fail git wrapper");
+    std::fs::set_permissions(&wrapper_git, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod unset-fail git wrapper");
+
+    let failing_runner = base_runner.clone().with_fixed_settings(LocalGitSettings {
+        git_executable: wrapper_git.to_string_lossy().into_owned(),
+        ..LocalGitSettings::default()
+    });
+
+    let err = set_local_configs(
+        &failing_runner,
+        &[
+            ("user.signingkey".to_owned(), Some("NEW_KEY".to_owned())),
+            ("gpg.format".to_owned(), Some("openpgp".to_owned())),
+        ],
+        cancel.clone(),
+    )
+    .await
+    .expect_err("batch must fail when second key fails");
+    assert!(matches!(err, ConfigurationError::Execution(_)));
+
+    // `--unset-all` 以非 5 退出码失败时严禁继续执行 `--add`，避免残留新旧值重复并存。
+    assert!(
+        !add_log.exists(),
+        "rollback must not invoke --add after non-5 --unset-all failure"
+    );
+
+    let all_values = base_runner
+        .run(
+            &[
+                "config".to_owned(),
+                "--local".to_owned(),
+                "--get-all".to_owned(),
+                "user.signingkey".to_owned(),
+            ],
+            None,
+            cancel,
+        )
+        .await
+        .expect("read all user.signingkey values");
+    let lines: Vec<&str> = std::str::from_utf8(&all_values)
+        .expect("utf8")
+        .lines()
+        .collect();
+    assert_eq!(lines, vec!["NEW_KEY"]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn set_global_git_configuration_rolls_back_on_partial_failure() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = IsolatedHome::new();
+    let base_runner = home.runner();
+    let cancel = CancelToken::new();
+    let real_git = find_git_executable();
+
+    // 1. `user.signingkey` + `gpg.format`：第二项失败时须回滚第一项，避免残留新 GPG 指纹 + 旧 `ssh` 格式撕裂态。
+    set_global_git_configuration(
+        &base_runner,
+        &[
+            ("user.signingkey".to_owned(), Some("OLD_SSH_KEY".to_owned())),
+            ("gpg.format".to_owned(), Some("ssh".to_owned())),
+        ],
+        cancel.clone(),
+    )
+    .await
+    .expect("seed global signing config");
+
+    let wrapper_dir = home.directory.join("bin");
+    std::fs::create_dir_all(&wrapper_dir).expect("create wrapper dir");
+    let fail_format_git = wrapper_dir.join("fail-global-format-git");
+    let fail_format_script = format!(
+        "#!/bin/sh\n\
+set -eu\n\
+for arg in \"$@\"; do\n\
+    if [ \"$arg\" = \"gpg.format\" ]; then\n\
+        echo 'simulated global format failure' >&2\n\
+        exit 2\n\
+    fi\n\
+done\n\
+exec '{}' \"$@\"\n",
+        real_git.replace('\'', "'\\''"),
+    );
+    std::fs::write(&fail_format_git, fail_format_script).expect("write fail-format wrapper");
+    std::fs::set_permissions(&fail_format_git, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod fail-format wrapper");
+
+    let fail_format_runner = base_runner.clone().with_fixed_settings(LocalGitSettings {
+        git_executable: fail_format_git.to_string_lossy().into_owned(),
+        ..LocalGitSettings::default()
+    });
+
+    let err = set_global_git_configuration(
+        &fail_format_runner,
+        &[
+            (
+                "user.signingkey".to_owned(),
+                Some("NEW_GPG_FINGERPRINT".to_owned()),
+            ),
+            ("gpg.format".to_owned(), Some("openpgp".to_owned())),
+        ],
+        cancel.clone(),
+    )
+    .await
+    .expect_err("second global key failure must fail batch");
+    assert!(matches!(err, ConfigurationError::Execution(_)));
+
+    let after_signing_fail = read_global_git_configuration(&base_runner, cancel.clone())
+        .await
+        .expect("read global config after signing rollback");
+    assert_eq!(
+        after_signing_fail.signing_key.as_deref(),
+        Some("OLD_SSH_KEY")
+    );
+    assert_eq!(after_signing_fail.signing_format, Some(SigningFormat::Ssh));
+
+    // 2. 先删 `gpg.openpgp.program` 后写 `gpg.program` 失败时须恢复原 `gpg.openpgp.program`，不得永久丢失。
+    set_global_git_configuration(
+        &base_runner,
+        &[
+            ("gpg.program".to_owned(), Some("/opt/legacy/gpg".to_owned())),
+            (
+                "gpg.openpgp.program".to_owned(),
+                Some("/opt/openpgp/gpg".to_owned()),
+            ),
+        ],
+        cancel.clone(),
+    )
+    .await
+    .expect("seed global gpg program config");
+
+    let fail_program_git = wrapper_dir.join("fail-global-program-git");
+    let fail_program_script = format!(
+        "#!/bin/sh\n\
+set -eu\n\
+for arg in \"$@\"; do\n\
+    if [ \"$arg\" = \"gpg.program\" ]; then\n\
+        echo 'simulated global program failure' >&2\n\
+        exit 2\n\
+    fi\n\
+done\n\
+exec '{}' \"$@\"\n",
+        real_git.replace('\'', "'\\''"),
+    );
+    std::fs::write(&fail_program_git, fail_program_script).expect("write fail-program wrapper");
+    std::fs::set_permissions(&fail_program_git, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod fail-program wrapper");
+
+    let fail_program_runner = base_runner.clone().with_fixed_settings(LocalGitSettings {
+        git_executable: fail_program_git.to_string_lossy().into_owned(),
+        ..LocalGitSettings::default()
+    });
+
+    let program_err = set_global_git_configuration(
+        &fail_program_runner,
+        &[
+            ("gpg.openpgp.program".to_owned(), None),
+            ("gpg.program".to_owned(), Some("/opt/new/gpg".to_owned())),
+        ],
+        cancel.clone(),
+    )
+    .await
+    .expect_err("second gpg.program write failure must fail batch");
+    assert!(matches!(program_err, ConfigurationError::Execution(_)));
+
+    let after_program_fail = read_global_git_configuration(&base_runner, cancel.clone())
+        .await
+        .expect("read global config after program rollback");
+    assert_eq!(
+        after_program_fail.gpg_openpgp_program.as_deref(),
+        Some("/opt/openpgp/gpg")
+    );
+    assert_eq!(
+        after_program_fail.gpg_program.as_deref(),
+        Some("/opt/legacy/gpg")
+    );
+    assert_eq!(
+        after_program_fail.effective_gpg_program.as_deref(),
+        Some("/opt/openpgp/gpg")
+    );
+
+    // 3. 尚未创建 `.gitconfig` 的空白主目录中多键批写第二项失败时，须清除首项并返回错误。
+    let fresh_home = IsolatedHome::new();
+    let fresh_base_runner = fresh_home.runner();
+    let fresh_fail_runner = fresh_base_runner
+        .clone()
+        .with_fixed_settings(LocalGitSettings {
+            git_executable: fail_format_git.to_string_lossy().into_owned(),
+            ..LocalGitSettings::default()
+        });
+
+    let fresh_err = set_global_git_configuration(
+        &fresh_fail_runner,
+        &[
+            ("user.signingkey".to_owned(), Some("TEMP_KEY".to_owned())),
+            ("gpg.format".to_owned(), Some("openpgp".to_owned())),
+        ],
+        cancel.clone(),
+    )
+    .await
+    .expect_err("second entry failure on fresh home must fail");
+    assert!(matches!(fresh_err, ConfigurationError::Execution(_)));
+
+    let fresh_after = read_global_git_configuration(&fresh_base_runner, cancel)
+        .await
+        .expect("read fresh global config after rollback");
+    assert_eq!(fresh_after.signing_key, None);
+    assert_eq!(fresh_after.signing_format, None);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn rollback_preserves_multivalue_order_and_stops_on_connection_error() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = TempGitRepo::new();
+    let base_runner = repo.runner();
+    let cancel = CancelToken::new();
+    let real_git = find_git_executable();
+
+    // 1. 预置多值键，验证第二项失败回滚后原多值按原有顺序完整恢复。
+    for value in ["first-value", "second-value"] {
+        base_runner
+            .run(
+                &[
+                    "config".to_owned(),
+                    "--local".to_owned(),
+                    "--add".to_owned(),
+                    "spooky.multi".to_owned(),
+                    value.to_owned(),
+                ],
+                None,
+                cancel.clone(),
+            )
+            .await
+            .expect("seed multi value");
+    }
+
+    let wrapper_dir = repo.path().join(".spooky-rollback-edges");
+    std::fs::create_dir_all(&wrapper_dir).expect("create wrapper dir");
+    let fail_second_git = wrapper_dir.join("fail-second-git");
+    let fail_second_script = format!(
+        "#!/bin/sh\n\
+set -eu\n\
+for arg in \"$@\"; do\n\
+    if [ \"$arg\" = \"spooky.failkey\" ]; then\n\
+        echo 'simulated second key failure' >&2\n\
+        exit 2\n\
+    fi\n\
+done\n\
+exec '{}' \"$@\"\n",
+        real_git.replace('\'', "'\\''"),
+    );
+    std::fs::write(&fail_second_git, fail_second_script).expect("write fail-second wrapper");
+    std::fs::set_permissions(&fail_second_git, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod fail-second wrapper");
+
+    let fail_second_runner = base_runner.clone().with_fixed_settings(LocalGitSettings {
+        git_executable: fail_second_git.to_string_lossy().into_owned(),
+        ..LocalGitSettings::default()
+    });
+
+    let err = set_local_configs(
+        &fail_second_runner,
+        &[
+            ("spooky.multi".to_owned(), Some("replaced".to_owned())),
+            ("spooky.failkey".to_owned(), Some("boom".to_owned())),
+        ],
+        cancel.clone(),
+    )
+    .await
+    .expect_err("second entry must fail");
+    assert!(matches!(err, ConfigurationError::Execution(_)));
+
+    let restored_multi = base_runner
+        .run(
+            &[
+                "config".to_owned(),
+                "--local".to_owned(),
+                "--get-all".to_owned(),
+                "spooky.multi".to_owned(),
+            ],
+            None,
+            cancel.clone(),
+        )
+        .await
+        .expect("read restored multi values");
+    let multi_lines: Vec<&str> = std::str::from_utf8(&restored_multi)
+        .expect("utf8")
+        .lines()
+        .collect();
+    assert_eq!(multi_lines, vec!["first-value", "second-value"]);
+
+    // 2. 回滚中某键 `--unset-all` 遭遇连接中断时立即中止剩余键的回滚请求。
+    let unset_log = wrapper_dir.join("disconnect-unset.log");
+    let disconnect_git = wrapper_dir.join("disconnect-rollback-git");
+    let disconnect_script = format!(
+        "#!/bin/sh\n\
+set -eu\n\
+has_unset=0\n\
+key=''\n\
+for arg in \"$@\"; do\n\
+    if [ \"$arg\" = \"--unset-all\" ]; then has_unset=1; fi\n\
+    if [ \"$arg\" = \"spooky.k1\" ] || [ \"$arg\" = \"spooky.k2\" ] || [ \"$arg\" = \"spooky.k3\" ]; then key=\"$arg\"; fi\n\
+done\n\
+if [ \"$key\" = \"spooky.k3\" ]; then\n\
+    echo 'simulated k3 write failure' >&2\n\
+    exit 2\n\
+fi\n\
+if [ \"$has_unset\" = \"1\" ]; then\n\
+    printf '%s\\n' \"$key\" >> '{}'\n\
+    if [ \"$key\" = \"spooky.k2\" ]; then\n\
+        echo 'fatal: connection reset by peer' >&2\n\
+        exit 128\n\
+    fi\n\
+fi\n\
+exec '{}' \"$@\"\n",
+        unset_log.to_string_lossy().replace('\'', "'\\''"),
+        real_git.replace('\'', "'\\''"),
+    );
+    std::fs::write(&disconnect_git, disconnect_script).expect("write disconnect wrapper");
+    std::fs::set_permissions(&disconnect_git, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod disconnect wrapper");
+
+    let disconnect_runner = base_runner.clone().with_fixed_settings(LocalGitSettings {
+        git_executable: disconnect_git.to_string_lossy().into_owned(),
+        ..LocalGitSettings::default()
+    });
+
+    let disconnect_err = set_local_configs(
+        &disconnect_runner,
+        &[
+            ("spooky.k1".to_owned(), Some("v1".to_owned())),
+            ("spooky.k2".to_owned(), Some("v2".to_owned())),
+            ("spooky.k3".to_owned(), Some("v3".to_owned())),
+        ],
+        cancel,
+    )
+    .await
+    .expect_err("k3 failure must fail batch");
+    assert!(matches!(disconnect_err, ConfigurationError::Execution(_)));
+
+    // 逆序回滚 `spooky.k2` 遭遇连接中断时立即中止，跳过对 `spooky.k1` 的 `--unset-all`。
+    let recorded_unsets = std::fs::read_to_string(&unset_log).expect("read unset log");
+    let unset_keys: Vec<&str> = recorded_unsets.lines().collect();
+    assert_eq!(unset_keys, vec!["spooky.k2"]);
 }

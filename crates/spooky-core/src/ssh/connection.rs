@@ -15,6 +15,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep};
 
 use crate::callback::{CallbackCore, CallbackHandler, CallbackRequest};
+use crate::foundation::SecretBytes;
 use crate::foundation::crypto::random_bytes;
 use crate::foundation::diagnostics::{
     DiagnosticEntry, DiagnosticField, DiagnosticLevel, emit_diagnostic,
@@ -1349,6 +1350,113 @@ impl SshConnection {
             allows_interaction,
             writing && !self.is_host_scoped,
             sink,
+            cancel,
+        )
+        .await
+    }
+
+    /// 经远端包装器 `check-gpg` 检查指定仓库生效的 GPG 程序并返回 `--version` 原始输出。
+    pub async fn check_remote_gpg(
+        &self,
+        repo_path: &str,
+        cancel: CancelToken,
+    ) -> Result<RemoteCommandResult, SshOperationError> {
+        let args = vec![repo_path.to_owned()];
+
+        self.execute_remote_gpg_subcommand("check-gpg", &args, SshStdin::None, cancel)
+            .await
+    }
+
+    /// 经远端包装器 `import-gpg-key` 将受保护内存载荷（口令与导出私钥）导入服务器并写入 `ultimate` 信任度。
+    pub async fn import_remote_gpg_key(
+        &self,
+        repo_path: &str,
+        fingerprint: &str,
+        payload: SecretBytes,
+        cancel: CancelToken,
+    ) -> Result<RemoteCommandResult, SshOperationError> {
+        let args = vec![repo_path.to_owned(), fingerprint.to_owned()];
+
+        self.execute_remote_gpg_subcommand(
+            "import-gpg-key",
+            &args,
+            SshStdin::SecretBytes(payload),
+            cancel,
+        )
+        .await
+    }
+
+    /// 经远端包装器 `trust-gpg-key` 在确认远端已持有目标签名私钥后幂等写入 `ultimate` 信任度。
+    pub async fn trust_remote_gpg_key(
+        &self,
+        repo_path: &str,
+        fingerprint: &str,
+        cancel: CancelToken,
+    ) -> Result<RemoteCommandResult, SshOperationError> {
+        let args = vec![repo_path.to_owned(), fingerprint.to_owned()];
+
+        self.execute_remote_gpg_subcommand("trust-gpg-key", &args, SshStdin::None, cancel)
+            .await
+    }
+
+    /// 统一调度远端包装器的 GPG 子命令（`check-gpg` / `import-gpg-key` / `trust-gpg-key`）。
+    async fn execute_remote_gpg_subcommand(
+        &self,
+        subcommand: &str,
+        arguments: &[String],
+        stdin: SshStdin,
+        cancel: CancelToken,
+    ) -> Result<RemoteCommandResult, SshOperationError> {
+        let result_args = vec![subcommand.to_owned()];
+
+        if cancel.is_cancelled() {
+            return Err(SshOperationError::Cancelled(RemoteCommandResult::new(
+                result_args,
+                Vec::new(),
+                Vec::new(),
+                None,
+                true,
+            )));
+        }
+
+        if self.is_host_scoped {
+            if !self.is_host_channel_ready() {
+                self.connect_host().await?;
+            }
+        } else if self.repository().is_none() {
+            self.open().await?;
+        }
+
+        if let Some(canonical) = self.canonical_target() {
+            return Box::pin(
+                canonical.execute_remote_gpg_subcommand(subcommand, arguments, stdin, cancel),
+            )
+            .await;
+        }
+
+        let Some((wrapper, _)) = self.active_wrapper_and_session() else {
+            let err = self
+                .failure()
+                .unwrap_or_else(|| SshError::new(SshErrorKind::Unavailable));
+            return Err(SshOperationError::Connection(err));
+        };
+
+        let mut command = Vec::with_capacity(2 + arguments.len());
+        command.push(wrapper);
+        command.push(subcommand.to_owned());
+        command.extend(arguments.iter().cloned());
+
+        self.execute_raw_operation(
+            &command,
+            &result_args,
+            stdin,
+            &[0],
+            OutputMode::Buffered,
+            false,
+            false,
+            None,
+            true,
+            None,
             cancel,
         )
         .await

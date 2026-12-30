@@ -80,7 +80,15 @@ pub fn is_git_read_only(arguments: &[String]) -> bool {
         // 单个配置键的 NUL 分隔读取（如 `user.signingkey`）。
         let single_get = options.len() == 3 && options[..2] == ["-z", "--get"];
 
-        return submodules || normalized_typed || merged_regexp || local_regexp || single_get;
+        // 仅含纯读取范围 / 格式标志的 `--list` 配置全量读取（如 `--local -z --list`、`--global -z --list`）。
+        let list_query = is_read_only_config_list(options);
+
+        return submodules
+            || normalized_typed
+            || merged_regexp
+            || local_regexp
+            || single_get
+            || list_query;
     }
 
     if command == "symbolic-ref" && options == ["--quiet", "HEAD"] {
@@ -171,4 +179,19 @@ pub fn requires_local_authentication(arguments: &[String]) -> bool {
     }
 
     matches!(command, "submodule" | "lfs") && !is_git_read_only(arguments)
+}
+
+/// 判断 `git config` 的参数切片是否为不含写标志或位置参数的纯 `--list` 只读查询。
+fn is_read_only_config_list(options: &[String]) -> bool {
+    let mut has_list = false;
+
+    for opt in options {
+        match opt.as_str() {
+            "--list" => has_list = true,
+            "--local" | "--global" | "--includes" | "--no-includes" | "-z" | "--null" => {}
+            _ => return false,
+        }
+    }
+
+    has_list
 }
