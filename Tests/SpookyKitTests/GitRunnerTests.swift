@@ -186,6 +186,183 @@ struct GitRunnerTests {
     }
 }
 
+// MARK: - Blob Reading & Diff Syntax
+
+extension GitRunnerTests {
+    /// 验证 `highlightDiffBlobs` 与 `readBlob` 经 UniFFI 往返、共享不可变缓存并保留 CRLF 字节与边界防御。
+    @Test("GitRunner.highlightDiffBlobs 与 readBlob 往返并共享缓存")
+    func highlightDiffBlobsAndReadBlobRoundTrip() async throws {
+        let temporary = try TemporaryRepository()
+        defer { temporary.remove() }
+
+        try await temporary.initialize()
+
+        let runner = temporary.runner
+        let oldSource = "let count = 1\r\n"
+        let newSource = "let count = 2\r\nfunc greet() {}\r\n"
+
+        try Data(oldSource.utf8).write(to: temporary.directory.appending(path: "App.swift"))
+        _ = try await runner.run(["add", "--", "App.swift"])
+        _ = try await runner.run(["commit", "-q", "-m", "v1"])
+
+        try Data(newSource.utf8).write(to: temporary.directory.appending(path: "App.swift"))
+        _ = try await runner.run(["add", "--", "App.swift"])
+        _ = try await runner.run(["commit", "-q", "-m", "v2"])
+
+        let oldBlob = try await revParse("HEAD~1:App.swift", with: runner)
+        let newBlob = try await revParse("HEAD:App.swift", with: runner)
+        let commitID = try await revParse("HEAD", with: runner)
+        let coordinator = SyntaxHighlightCoordinator()
+
+        let highlighted = try #require(
+            try await runner.highlightDiffBlobs(
+                oldObjectID: oldBlob,
+                oldPath: "App.swift",
+                newObjectID: newBlob,
+                newPath: "App.swift",
+                warningBytes: 1024 * 1024,
+                coordinator: coordinator
+            )
+        )
+
+        #expect(highlighted.old.first?.first?.style == .keyword)
+        #expect(highlighted.new.first?.first?.style == .keyword)
+        #expect(highlighted.new.dropFirst().first?.first?.style == .keyword)
+
+        // 共享同一运行环境的断路执行器不调用任何子进程，验证 `readBlob` 与二次着色均命中缓存。
+        let noGitRunner = temporary.runner(
+            at: temporary.directory.path,
+            executable: "/nonexistent/spooky-git-must-not-run"
+        )
+
+        let rawNewBlob = try await noGitRunner.readBlob(objectID: newBlob)
+        #expect(rawNewBlob == Data(newSource.utf8))
+
+        let cachedSame = try #require(
+            try await noGitRunner.highlightDiffBlobs(
+                oldObjectID: oldBlob,
+                oldPath: "App.swift",
+                newObjectID: newBlob,
+                newPath: "App.swift",
+                warningBytes: 1024 * 1024,
+                coordinator: coordinator
+            )
+        )
+        #expect(cachedSame.old == highlighted.old && cachedSame.new == highlighted.new)
+
+        let cachedFresh = try #require(
+            try await noGitRunner.highlightDiffBlobs(
+                oldObjectID: oldBlob,
+                oldPath: "App.swift",
+                newObjectID: newBlob,
+                newPath: "App.swift",
+                warningBytes: 1024 * 1024,
+                coordinator: SyntaxHighlightCoordinator()
+            )
+        )
+        #expect(cachedFresh.old == highlighted.old && cachedFresh.new == highlighted.new)
+
+        try await verifyBlobGuards(
+            runner: runner,
+            noGitRunner: noGitRunner,
+            oldBlob: oldBlob,
+            newBlob: newBlob,
+            commitID: commitID,
+            coordinator: coordinator
+        )
+    }
+
+    /// 核对非法/缩写 OID、缺失对象、非 Blob 对象、超阈值与取消任务均按契约返回或抛错。
+    private func verifyBlobGuards(
+        runner: GitRunner,
+        noGitRunner: GitRunner,
+        oldBlob: String,
+        newBlob: String,
+        commitID: String,
+        coordinator: SyntaxHighlightCoordinator
+    ) async throws {
+        await #expect(throws: RepositoryReadError.invalidQuery) {
+            try await noGitRunner.readBlob(objectID: "HEAD")
+        }
+
+        // 缩写短哈希不具备不可变唯一性，必须被 `readBlob` 与 `highlightDiffBlobs` 拒绝。
+        let shortBlob = String(newBlob.prefix(7))
+
+        await #expect(throws: RepositoryReadError.invalidQuery) {
+            try await runner.readBlob(objectID: shortBlob)
+        }
+
+        await #expect(throws: RepositoryReadError.invalidQuery) {
+            try await runner.highlightDiffBlobs(
+                oldObjectID: nil,
+                oldPath: "App.swift",
+                newObjectID: shortBlob,
+                newPath: "App.swift",
+                warningBytes: 1024 * 1024,
+                coordinator: coordinator
+            )
+        }
+
+        await #expect(throws: GitError.self) {
+            try await runner.readBlob(objectID: commitID)
+        }
+
+        await #expect(throws: GitError.self) {
+            try await runner.highlightDiffBlobs(
+                oldObjectID: nil,
+                oldPath: "App.swift",
+                newObjectID: String(repeating: "f", count: 40),
+                newPath: "App.swift",
+                warningBytes: 1024 * 1024,
+                coordinator: coordinator
+            )
+        }
+
+        let nonBlob = try await runner.highlightDiffBlobs(
+            oldObjectID: nil,
+            oldPath: "App.swift",
+            newObjectID: commitID,
+            newPath: "App.swift",
+            warningBytes: 1024 * 1024,
+            coordinator: coordinator
+        )
+        #expect(nonBlob == nil)
+
+        let oversized = try await runner.highlightDiffBlobs(
+            oldObjectID: oldBlob,
+            oldPath: "App.swift",
+            newObjectID: newBlob,
+            newPath: "App.swift",
+            warningBytes: 4,
+            coordinator: coordinator
+        )
+        #expect(oversized == nil)
+
+        let cancelledTask = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+
+            return try await noGitRunner.highlightDiffBlobs(
+                oldObjectID: oldBlob,
+                oldPath: "App.swift",
+                newObjectID: newBlob,
+                newPath: "App.swift",
+                warningBytes: 1024 * 1024,
+                coordinator: coordinator
+            )
+        }
+
+        await #expect(throws: CancellationError.self) {
+            _ = try await cancelledTask.value
+        }
+    }
+
+    /// 解析测试仓库中修订表达式对应的完整对象哈希。
+    private func revParse(_ revision: String, with runner: GitRunner) async throws -> String {
+        let output = try await runner.run(["rev-parse", revision])
+        return String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
 // MARK: - RecordingGitDiagnostics
 
 /// 在调用线程上捕获结构化诊断，核对隐私字段不依赖系统日志入库。

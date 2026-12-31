@@ -211,6 +211,309 @@ extension StashSessionTests {
         #expect(RepositoryStashState.selection(after: [idZeroA], previous: previous, current: []).isEmpty)
         #expect(RepositoryStashState.selection(after: [idTwoA], previous: [], current: previous) == [idTwoA])
     }
+
+    /// 大 Diff 放行读取在途时连续再次触发 `showLarge: true`，储藏、历史与版本比较均去重保活，
+    /// 不丢失补丁、不重复发起 Git 读取且不残留 `loadingPaths`。
+    @Test("大补丁连续放行不丢失请求、不重复读取且无加载残留")
+    func repeatedShowLargeDiffCallsDeduplicateAndConverge() async throws {
+        let directory = try FileViewsTests.temporaryDirectory()
+        let tools = try FileViewsTests.temporaryDirectory()
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            try? FileManager.default.removeItem(at: tools)
+        }
+
+        let location = RepositoryLocation.local(path: directory.path)
+        let baseRunner = try await FileViewsTests.initializeRepository(at: location)
+
+        try Data("base\n".utf8).write(to: directory.appending(path: "large.txt"))
+        _ = try await baseRunner.run(["add", "--all"])
+        _ = try await baseRunner.run(["commit", "-qm", "base"])
+        let baseID = String(decoding: try await baseRunner.run(["rev-parse", "HEAD"]), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let payload = (1 ... 120)
+            .map { "line \($0): " + String(repeating: "a", count: 40) }
+            .joined(separator: "\n") + "\n"
+        try Data(payload.utf8).write(to: directory.appending(path: "large.txt"))
+        _ = try await baseRunner.run(["add", "--all"])
+        _ = try await baseRunner.run(["commit", "-qm", "large commit"])
+        let targetCommit = try await HistoryListTests.commit(at: 0, with: baseRunner)
+
+        let stashedPayload = (1 ... 120)
+            .map { "stashed \($0): " + String(repeating: "b", count: 40) }
+            .joined(separator: "\n") + "\n"
+        try Data(stashedPayload.utf8).write(to: directory.appending(path: "large.txt"))
+        _ = try await baseRunner.run(["stash", "push", "-m", "large stash"])
+
+        let gate = try ProcessGate(in: tools, name: "show-large")
+        defer { gate.release() }
+
+        let logURL = tools.appending(path: "show-large.log")
+        let gatedRunner = try makeShowLargeGatedRunner(location: location, tools: tools, gate: gate, logURL: logURL)
+
+        let persistence = InMemoryPersistence()
+        persistence.set(0, forKey: "historyAutoExpand")
+        persistence.set(1, forKey: "diffWarningKilobytes")
+
+        try await verifyStashShowLargeDeduplication(
+            runner: gatedRunner,
+            persistence: persistence,
+            gate: gate,
+            logURL: logURL
+        )
+        try await verifyHistoryShowLargeDeduplication(
+            commit: targetCommit,
+            runner: gatedRunner,
+            persistence: persistence,
+            gate: gate,
+            logURL: logURL
+        )
+        try await verifyComparisonShowLargeDeduplication(
+            baseID: baseID,
+            targetID: targetCommit.id,
+            runner: gatedRunner,
+            persistence: persistence,
+            gate: gate,
+            logURL: logURL
+        )
+    }
+
+    /// 验证储藏状态机大 Diff 占位下连续触发两次 `showLarge: true` 去重保活且无加载残留。
+    private func verifyStashShowLargeDeduplication(
+        runner: GitRunner,
+        persistence: InMemoryPersistence,
+        gate: ProcessGate,
+        logURL: URL
+    ) async throws {
+        let stashes = RepositoryStashState()
+        stashes.persistence = persistence
+        defer { stashes.close() }
+
+        stashes.refresh(runner: runner, records: false)
+        await until { !stashes.isLoading && !stashes.isLoadingChanges && stashes.changes.count == 1 }
+
+        stashes.loadDiff("large.txt")
+        await untilFinished { stashes.activeTasks }
+        #expect(stashes.diffs["large.txt"]?.diff == nil)
+
+        try Data().write(to: logURL)
+        try gate.arm()
+        stashes.loadDiff("large.txt", showLarge: true)
+        await gate.arrival()
+
+        stashes.loadDiff("large.txt", showLarge: true)
+        gate.release()
+        await untilFinished { stashes.activeTasks }
+
+        #expect(stashes.diffs["large.txt"]?.diff != nil)
+        #expect(stashes.loadingPaths.isEmpty)
+        #expect(stashes.core.snapshot.loadingPaths.isEmpty)
+        #expect(countLogLines(in: logURL) == 1)
+
+        // 确定性验证：`prepareDiffRead` 返回后、进入 `commitDiffRead` 前任务已取消时，双侧 `loadingPaths` 同步清零。
+        let cancelTicket = try #require(stashes.core.beginLoadDiff(path: "large.txt", showLarge: true))
+        stashes.loadingPaths.insert("large.txt")
+
+        let prepared = try await runner.withHistoryFFI { ffiRunner, token in
+            try await stashes.core.prepareDiffRead(
+                runner: ffiRunner,
+                ticket: cancelTicket,
+                cancelToken: token
+            )
+        }
+
+        let cancelledApply = Task { @MainActor in
+            withUnsafeCurrentTask { $0?.cancel() }
+
+            try stashes.applyPreparedDiffRead(
+                path: "large.txt",
+                runner: runner,
+                ticket: cancelTicket,
+                prepared: prepared
+            )
+        }
+
+        try await cancelledApply.value
+        #expect(stashes.loadingPaths.isEmpty)
+        #expect(stashes.core.snapshot.loadingPaths.isEmpty)
+    }
+
+    /// 储藏单文件补丁读取在 `prepareDiffRead` 阻塞期间取消对应任务时，
+    /// 放行闸门后 Swift 与 Rust 两侧的 `loadingPaths` 必须同步清零且不得记录错误。
+    @Test("储藏补丁在途读取期间取消同步清空加载路径")
+    func cancellingInFlightStashDiffDuringReadClearsLoadingPaths() async throws {
+        let directory = try FileViewsTests.temporaryDirectory()
+        let tools = try FileViewsTests.temporaryDirectory()
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            try? FileManager.default.removeItem(at: tools)
+        }
+
+        let location = RepositoryLocation.local(path: directory.path)
+        let baseRunner = try await makeRepository(at: location)
+
+        try Data("stashed edit\n".utf8).write(to: directory.appending(path: "tracked.txt"))
+        _ = try await baseRunner.run(["stash", "push", "-q", "-m", "cancel in flight"])
+
+        let gate = try ProcessGate(in: tools, name: "stash-cancel-prepare")
+        defer { gate.release() }
+
+        let logURL = tools.appending(path: "stash-cancel.log")
+        let gatedRunner = try makeShowLargeGatedRunner(
+            location: location,
+            tools: tools,
+            gate: gate,
+            logURL: logURL
+        )
+
+        let persistence = InMemoryPersistence()
+        persistence.set(0, forKey: "historyAutoExpand")
+
+        let stashes = RepositoryStashState()
+        stashes.persistence = persistence
+        defer { stashes.close() }
+
+        stashes.refresh(runner: gatedRunner, records: false)
+        await until { !stashes.isLoading && !stashes.isLoadingChanges && stashes.changes.count == 1 }
+
+        // 拦住单文件储藏补丁的 prepareDiffRead，确认双侧均已登记加载态。
+        try gate.arm()
+        stashes.loadDiff("tracked.txt")
+        await gate.arrival()
+
+        #expect(stashes.loadingPaths == ["tracked.txt"])
+        #expect(stashes.core.snapshot.loadingPaths == ["tracked.txt"])
+
+        // 在 prepareDiffRead 进行中取消该单文件任务，放行闸门并等待任务收敛。
+        let task = try #require(stashes.diffTasks["tracked.txt"])
+        task.cancel()
+        gate.release()
+        await task.value
+        await untilFinished { stashes.activeTasks }
+
+        #expect(stashes.core.snapshot.loadingPaths.isEmpty)
+        #expect(stashes.loadingPaths.isEmpty)
+        #expect(stashes.diffFailures["tracked.txt"] == nil)
+    }
+
+    /// 验证历史状态机大 Diff 占位下连续触发两次 `showLarge: true` 去重保活且无加载残留。
+    private func verifyHistoryShowLargeDeduplication(
+        commit: HistoryCommit,
+        runner: GitRunner,
+        persistence: InMemoryPersistence,
+        gate: ProcessGate,
+        logURL: URL
+    ) async throws {
+        let history = RepositoryHistoryState()
+        history.persistence = persistence
+        defer { history.close() }
+
+        history.show(commit, runner: runner)
+        await until { !history.isLoadingChanges && history.changes.count == 1 }
+
+        history.loadDiff("large.txt")
+        await untilFinished { history.activeTasks }
+        #expect(history.diffs["large.txt"]?.diff == nil)
+
+        try Data().write(to: logURL)
+        try gate.arm()
+        history.loadDiff("large.txt", showLarge: true)
+        await gate.arrival()
+
+        history.loadDiff("large.txt", showLarge: true)
+        gate.release()
+        await untilFinished { history.activeTasks }
+
+        #expect(history.diffs["large.txt"]?.diff != nil)
+        #expect(history.loadingPaths.isEmpty)
+        #expect(history.core.snapshot.loadingPaths.isEmpty)
+        #expect(countLogLines(in: logURL) == 1)
+    }
+
+    /// 验证版本比较状态机大 Diff 占位下连续触发两次 `showLarge: true` 去重保活且不重复启动 Git。
+    private func verifyComparisonShowLargeDeduplication(
+        baseID: String,
+        targetID: String,
+        runner: GitRunner,
+        persistence: InMemoryPersistence,
+        gate: ProcessGate,
+        logURL: URL
+    ) async throws {
+        let comparison = RevisionComparisonState()
+        comparison.persistence = persistence
+        defer { comparison.close() }
+
+        comparison.open(
+            base: RevisionComparisonState.Side(id: baseID, title: "base"),
+            target: RevisionComparisonState.Side(id: targetID, title: "target"),
+            runner: runner
+        )
+        await until { !comparison.isLoadingChanges && comparison.changes.count == 1 }
+
+        comparison.loadDiff("large.txt")
+        await untilFinished { comparison.activeTasks }
+        #expect(comparison.diffs["large.txt"]?.diff == nil)
+
+        try Data().write(to: logURL)
+        try gate.arm()
+        comparison.loadDiff("large.txt", showLarge: true)
+        await gate.arrival()
+
+        comparison.loadDiff("large.txt", showLarge: true)
+        gate.release()
+        await untilFinished { comparison.activeTasks }
+
+        #expect(comparison.diffs["large.txt"]?.diff != nil)
+        #expect(countLogLines(in: logURL) == 1)
+    }
+
+    /// 构造拦截并记录 `--full-index` 单文件补丁命令的闸门执行器。
+    private func makeShowLargeGatedRunner(
+        location: RepositoryLocation,
+        tools: URL,
+        gate: ProcessGate,
+        logURL: URL
+    ) throws -> GitRunner {
+        let scriptURL = tools.appending(path: "show-large-git-" + UUID().uuidString)
+        let script = """
+            #!/bin/sh
+            case "$*" in
+                *--full-index*)
+                    printf '%s\\n' "$*" >> \(GitRunner.shellQuoted(logURL.path))
+                    if \(gate.armed); then
+                        if \(gate.claim); then
+                            \(gate.hold)
+                        fi
+                    fi
+                    ;;
+            esac
+            exec /usr/bin/git "$@"
+
+            """
+
+        try Data(script.utf8).write(to: scriptURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scriptURL.path)
+
+        return GitRunner(
+            location: location,
+            executablePath: scriptURL.path,
+            environment: .inherit.updating([
+                "GIT_CONFIG_GLOBAL": "/dev/null",
+                "GIT_CONFIG_SYSTEM": "/dev/null",
+                "GIT_CONFIG_NOSYSTEM": "1",
+            ])
+        )
+    }
+
+    /// 统计日志文件中记录的命令调用行数。
+    private func countLogLines(in logURL: URL) -> Int {
+        guard let text = try? String(contentsOf: logURL, encoding: .utf8) else {
+            return 0
+        }
+
+        return text.split(whereSeparator: \.isNewline).count
+    }
 }
 
 // MARK: - Helpers

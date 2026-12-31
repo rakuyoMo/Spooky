@@ -160,4 +160,96 @@ struct RepositoryHistoryTests {
         #expect(commits[3].committerEmail.isEmpty)
         #expect(commits[3].parents == [oid3, oid1])
     }
+
+    /// 验证 `CommitDiff.contentDigest` 在同输入下稳定、在不同补丁字节或模型状态下相异。
+    @Test("CommitDiff.contentDigest 稳定性与差异性")
+    func commitDiffContentDigest() async throws {
+        let fixture = try TemporaryRepository()
+        defer { fixture.remove() }
+
+        try await fixture.initialize()
+
+        let runner = fixture.runner
+        let history = RepositoryHistory(runner: runner)
+
+        try Data("let a = 1\n".utf8).write(to: fixture.directory.appending(path: "Sample.swift"))
+        _ = try await runner.run(["add", "--", "Sample.swift"])
+        _ = try await runner.run(["commit", "-q", "-m", "v1"])
+
+        let firstCommit = try await RepositoryReferences(runner: runner).resolve("HEAD")
+
+        try Data("let a = 2\n".utf8).write(to: fixture.directory.appending(path: "Sample.swift"))
+        _ = try await runner.run(["add", "--", "Sample.swift"])
+        _ = try await runner.run(["commit", "-q", "-m", "v2"])
+
+        let secondCommit = try await RepositoryReferences(runner: runner).resolve("HEAD")
+        let firstFile = try #require(try await history.changes(in: firstCommit).first)
+        let secondFile = try #require(try await history.changes(in: secondCommit).first)
+
+        // 同一提交补丁多次经 FFI 读取，生成完全一致的 32 字节 SHA-256 摘要。
+        let diffA = try await history.diff(in: secondCommit, file: secondFile)
+        let diffARepeat = try await history.diff(in: secondCommit, file: secondFile)
+
+        #expect(diffA.contentDigest.count == 32)
+        #expect(diffA.contentDigest == diffARepeat.contentDigest)
+
+        // 不同提交补丁与超阈值未解析状态生成不同摘要。
+        let diffB = try await history.diff(in: firstCommit, file: firstFile)
+        let overThreshold = try await history.diff(
+            in: secondCommit,
+            file: secondFile,
+            warningKilobytes: 0
+        )
+
+        #expect(diffA.contentDigest != diffB.contentDigest)
+        #expect(overThreshold.diff == nil)
+        #expect(diffA.contentDigest != overThreshold.contentDigest)
+
+        // 直接由 `RepositoryDiff` 构造时，相同补丁稳定、单字节变动相异、空补丁按状态区分。
+        let patchOne = Data(
+            """
+            diff --git a/a.swift b/a.swift
+            --- a/a.swift
+            +++ b/a.swift
+            @@ -1 +1 @@
+            -let x = 1
+            +let x = 2
+
+            """.utf8
+        )
+        let patchTwo = Data(
+            """
+            diff --git a/a.swift b/a.swift
+            --- a/a.swift
+            +++ b/a.swift
+            @@ -1 +1 @@
+            -let x = 1
+            +let x = 3
+
+            """.utf8
+        )
+
+        let modelOne = CommitDiff(
+            byteCount: patchOne.count,
+            diff: try RepositoryDiff(patch: patchOne),
+            onlyWhitespaceChanges: false
+        )
+        let modelOneCopy = CommitDiff(
+            byteCount: patchOne.count,
+            diff: try RepositoryDiff(patch: patchOne),
+            onlyWhitespaceChanges: false
+        )
+        let modelTwo = CommitDiff(
+            byteCount: patchTwo.count,
+            diff: try RepositoryDiff(patch: patchTwo),
+            onlyWhitespaceChanges: false
+        )
+        let emptyWhitespace = CommitDiff(byteCount: 0, diff: nil, onlyWhitespaceChanges: true)
+        let emptyLarge = CommitDiff(byteCount: 4096, diff: nil, onlyWhitespaceChanges: false)
+
+        #expect(modelOne.contentDigest.count == 32)
+        #expect(modelOne.contentDigest == modelOneCopy.contentDigest)
+        #expect(modelOne.contentDigest != modelTwo.contentDigest)
+        #expect(emptyWhitespace.contentDigest != emptyLarge.contentDigest)
+    }
 }
