@@ -148,6 +148,9 @@ pub struct StashDiffTicket {
     /// 发起请求时的补丁子代次。
     pub diff_generation: u64,
 
+    /// 单文件补丁请求序号，用于同路径升级替换时隔离迟到的旧票据。
+    pub request_id: u64,
+
     /// 目标储藏的选择标识。
     pub selection_id: StashSelectionId,
 
@@ -178,6 +181,9 @@ pub struct StashDiffOutcome {
 
     /// 读取到的补丁内容。
     pub diff: Option<CommitDiffRaw>,
+
+    /// 本次读取结束后是否从 `loading_paths` 移除了该路径。
+    pub loading_removed: bool,
 }
 
 impl StashDiffOutcome {
@@ -187,8 +193,19 @@ impl StashDiffOutcome {
             applied: false,
             path,
             diff: None,
+            loading_removed: false,
         }
     }
+}
+
+/// 储藏单文件补丁读取失败或取消的提交结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StashDiffFailOutcome {
+    /// 是否从 `loading_paths` 移除了该路径。
+    pub loading_removed: bool,
+
+    /// 是否应向界面报告错误（取消、过期或已被新请求取代时为 `false`）。
+    pub should_report: bool,
 }
 
 /// 在 Tokio 后台读取完成的储藏列表准备结果。
@@ -305,8 +322,11 @@ struct StashStateInner {
     /// 正在进行中的变更文件读取取消令牌。
     change_cancel: Option<Arc<CancelToken>>,
 
-    /// 各文件正在进行中的补丁读取取消令牌。
-    diff_cancels: HashMap<String, Arc<CancelToken>>,
+    /// 各文件正在进行中的补丁读取请求序号与取消令牌。
+    diff_cancels: HashMap<String, (u64, Arc<CancelToken>)>,
+
+    /// 单文件补丁请求单调递增序号，用于同路径升级替换时隔离迟到结果。
+    diff_request_seq: u64,
 
     /// 单调递增的状态修订号。
     revision: u64,
@@ -333,6 +353,7 @@ impl StashStateInner {
             list_cancel: None,
             change_cancel: None,
             diff_cancels: HashMap::new(),
+            diff_request_seq: 0,
             revision: 0,
         }
     }
@@ -900,16 +921,17 @@ impl StashStateEngine {
         }
     }
 
-    /// 申请单文件补丁加载票据；已在加载或非放行且已有缓存时返回 `None`。
+    /// 申请单文件补丁加载票据；普通首次读取已有缓存或已在加载时返回 `None`，
+    /// 放行大 Diff 时通过 `request_id` 原子替换在途旧票据并取消旧令牌。
     pub fn begin_load_diff(&self, path: &str, show_large: bool) -> Option<StashDiffTicket> {
         let (old_cancel, ticket) = {
             let mut guard = self.inner.lock().expect("stash engine lock poisoned");
 
-            if guard.loading_paths.contains(path) {
+            if !show_large && guard.diffs.contains_key(path) {
                 return None;
             }
 
-            if !show_large && guard.diffs.contains_key(path) {
+            if !show_large && guard.loading_paths.contains(path) {
                 return None;
             }
 
@@ -924,11 +946,13 @@ impl StashStateEngine {
             guard.loading_paths.insert(path.to_owned());
 
             let settings = EngineSettings::load(guard.persistence.as_ref());
-            let old_cancel = guard.diff_cancels.remove(path);
+            guard.diff_request_seq = guard.diff_request_seq.saturating_add(1);
+            let request_id = guard.diff_request_seq;
             let cancel = Arc::new(CancelToken::new());
-            guard
+            let old_cancel = guard
                 .diff_cancels
-                .insert(path.to_owned(), Arc::clone(&cancel));
+                .insert(path.to_owned(), (request_id, Arc::clone(&cancel)))
+                .map(|(_, prev)| prev);
 
             let options = DiffOptions {
                 context_lines: i32::try_from(settings.diff_options.context_lines)
@@ -941,6 +965,7 @@ impl StashStateEngine {
                 generation: guard.generation,
                 change_generation: guard.change_generation,
                 diff_generation: guard.diff_generation,
+                request_id,
                 selection_id,
                 change,
                 options,
@@ -986,7 +1011,7 @@ impl StashStateEngine {
         Ok(PreparedStashDiff { diff })
     }
 
-    /// 在主线程同步提交储藏单文件补丁，校验代次与选中储藏后写入缓存。
+    /// 在主线程同步提交储藏单文件补丁，受代次、`request_id` 与选中储藏保护。
     pub fn commit_diff_read(
         &self,
         ticket: &StashDiffTicket,
@@ -996,14 +1021,15 @@ impl StashStateEngine {
         let path = ticket.change.file.path.clone();
         let mut guard = self.inner.lock().expect("stash engine lock poisoned");
 
-        let was_active = guard
-            .diff_cancels
-            .get(&path)
-            .is_some_and(|active| Arc::ptr_eq(active, &ticket.cancel));
+        let is_current_request = guard.diff_cancels.get(&path).is_some_and(|(id, active)| {
+            *id == ticket.request_id && Arc::ptr_eq(active, &ticket.cancel)
+        });
 
-        if was_active {
-            guard.diff_cancels.remove(&path);
+        if !is_current_request {
+            return StashDiffOutcome::stale(path);
         }
+
+        guard.diff_cancels.remove(&path);
 
         let current_selection = selected_stash_locked(&guard).map(StashSelectionId::from_entry);
         let same_selection = guard.generation == ticket.generation
@@ -1011,14 +1037,19 @@ impl StashStateEngine {
             && guard.diff_generation == ticket.diff_generation
             && current_selection.as_ref() == Some(&ticket.selection_id);
 
-        if !same_selection || !was_active {
+        if !same_selection {
             return StashDiffOutcome::stale(path);
         }
 
-        guard.loading_paths.remove(&path);
+        let loading_removed = guard.loading_paths.remove(&path);
 
         if ticket.cancel.is_cancelled() || cancelled {
-            return StashDiffOutcome::stale(path);
+            return StashDiffOutcome {
+                applied: false,
+                path,
+                diff: None,
+                loading_removed,
+            };
         }
 
         let diff = prepared.diff.clone();
@@ -1028,20 +1059,24 @@ impl StashStateEngine {
             applied: true,
             path,
             diff: Some(diff),
+            loading_removed,
         }
     }
 
-    /// 在主线程同步处理储藏单文件补丁读取失败或取消；返回是否仍归属当前代次与选区。
-    pub fn fail_diff_read(&self, ticket: &StashDiffTicket) -> bool {
+    /// 在主线程同步处理储藏单文件补丁读取失败或取消，分别反馈加载态清理结果与是否应上报错误。
+    pub fn fail_diff_read(
+        &self,
+        ticket: &StashDiffTicket,
+        cancelled: bool,
+    ) -> StashDiffFailOutcome {
         let path = &ticket.change.file.path;
         let mut guard = self.inner.lock().expect("stash engine lock poisoned");
 
-        let was_active = guard
-            .diff_cancels
-            .get(path)
-            .is_some_and(|active| Arc::ptr_eq(active, &ticket.cancel));
+        let is_current_request = guard.diff_cancels.get(path).is_some_and(|(id, active)| {
+            *id == ticket.request_id && Arc::ptr_eq(active, &ticket.cancel)
+        });
 
-        if was_active {
+        if is_current_request {
             guard.diff_cancels.remove(path);
         }
 
@@ -1051,12 +1086,20 @@ impl StashStateEngine {
             && guard.diff_generation == ticket.diff_generation
             && current_selection.as_ref() == Some(&ticket.selection_id);
 
-        if !same_selection || !was_active {
-            return false;
+        if !same_selection || !is_current_request {
+            return StashDiffFailOutcome {
+                loading_removed: false,
+                should_report: false,
+            };
         }
 
-        guard.loading_paths.remove(path);
-        !ticket.cancel.is_cancelled()
+        let loading_removed = guard.loading_paths.remove(path);
+        let should_report = !cancelled && !ticket.cancel.is_cancelled();
+
+        StashDiffFailOutcome {
+            loading_removed,
+            should_report,
+        }
     }
 
     /// 异步执行单文件补丁读取（区分已跟踪提交与第三个父提交未跟踪文件），校验代次与选中储藏后写入缓存。
@@ -1072,10 +1115,15 @@ impl StashStateEngine {
             }
 
             Err(err) => {
-                let still_valid = self.fail_diff_read(ticket);
+                let fail = self.fail_diff_read(ticket, outer_cancel.is_cancelled());
 
-                if !still_valid || ticket.cancel.is_cancelled() || outer_cancel.is_cancelled() {
-                    return Ok(StashDiffOutcome::stale(ticket.change.file.path.clone()));
+                if !fail.should_report {
+                    return Ok(StashDiffOutcome {
+                        applied: false,
+                        path: ticket.change.file.path.clone(),
+                        diff: None,
+                        loading_removed: fail.loading_removed,
+                    });
                 }
 
                 Err(err)
@@ -1091,7 +1139,7 @@ impl StashStateEngine {
             let cancels: Vec<Arc<CancelToken>> = guard
                 .diff_cancels
                 .drain()
-                .map(|(_, cancel)| cancel)
+                .map(|(_, (_, cancel))| cancel)
                 .collect();
 
             guard.loading_paths.clear();
@@ -1271,7 +1319,7 @@ fn clear_stash_details_locked(guard: &mut StashStateInner) -> Vec<Arc<CancelToke
     let mut cancels: Vec<Arc<CancelToken>> = guard
         .diff_cancels
         .drain()
-        .map(|(_, cancel)| cancel)
+        .map(|(_, (_, cancel))| cancel)
         .collect();
 
     if let Some(cancel) = guard.change_cancel.take() {
@@ -1300,7 +1348,7 @@ fn collect_all_cancels(guard: &mut StashStateInner) -> Vec<Arc<CancelToken>> {
         cancels.push(cancel);
     }
 
-    cancels.extend(guard.diff_cancels.drain().map(|(_, cancel)| cancel));
+    cancels.extend(guard.diff_cancels.drain().map(|(_, (_, cancel))| cancel));
     cancels
 }
 

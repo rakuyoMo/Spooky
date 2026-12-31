@@ -282,6 +282,70 @@ fn directory_engine_enforces_identity_isolation_and_cancel_semantics() {
 }
 
 #[test]
+fn directory_engine_deduplicates_in_flight_show_large_and_clears_loading_on_cancelled_commit() {
+    runtime().block_on(async {
+        let (_repo, runner, ids) = init_file_repo(2).await;
+        let commit_b = RepositoryHistory::new(runner.clone())
+            .page(
+                std::slice::from_ref(&ids[0]),
+                &HistoryQuerySpec::default(),
+                0,
+                1,
+                CancelToken::new(),
+            )
+            .await
+            .unwrap()
+            .commits
+            .remove(0);
+
+        let persistence: Arc<dyn PersistencePort> = Arc::new(InMemoryPersistence::default());
+        let engine = FileHistoryDirectoryEngine::new(persistence);
+
+        let files = vec![CommitFileChange {
+            path: "file.txt".to_owned(),
+            original_path: None,
+            status: "M".to_owned(),
+            additions: Some(1),
+            deletions: Some(1),
+        }];
+
+        let _id = engine.open(commit_b, files, true);
+
+        // 1. 同路径大补丁放行读取在途时，重复 show_large 且非显式重试须直接去重保活。
+        let large_ticket = engine
+            .begin_load("file.txt", true, true, false, None)
+            .expect("initial show_large ticket");
+        assert!(
+            engine
+                .begin_load("file.txt", true, true, false, None)
+                .is_none()
+        );
+        assert!(!large_ticket.cancel.is_cancelled());
+
+        // 显式重试允许替换在途大补丁读取并取消旧令牌。
+        let retry_ticket = engine
+            .begin_load("file.txt", true, true, true, None)
+            .expect("explicit retry should replace active show_large ticket");
+        assert!(large_ticket.cancel.is_cancelled());
+        assert_ne!(retry_ticket.request_id, large_ticket.request_id);
+
+        // 2. commit_load_read 时刻当前票据已置位取消：不写入缓存，但清除 loading_paths 且返回 loading_removed == true。
+        let prepared = engine
+            .prepare_load_read(&retry_ticket, &runner, &CancelToken::new())
+            .await
+            .expect("prepare_load_read should succeed");
+
+        retry_ticket.cancel.cancel();
+        let outcome = engine.commit_load_read(&retry_ticket, &prepared, false);
+
+        assert!(!outcome.applied);
+        assert!(outcome.loading_removed);
+        assert!(engine.snapshot().loading_paths.is_empty());
+        assert!(engine.diff("file.txt").is_none());
+    });
+}
+
+#[test]
 fn file_history_engine_refresh_preserves_unchanged_selection_and_details() {
     runtime().block_on(async {
         let (repo, runner, ids) = init_file_repo(5).await;

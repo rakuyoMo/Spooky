@@ -49,9 +49,10 @@ struct CommitDetailView: View {
     @State
     private var hovering = false
 
-    /// 换选提交时结束比较。
+    /// 换选提交时结束比较，并向下游只读 Diff 视图注入会话级渲染缓存。
     var body: some View {
         content
+            .environment(\.readOnlyDiffCache, session.readOnlyDiffCache)
             .onChange(of: history.selectedIDs) {
                 if history === session.history { session.comparison.close() }
             }
@@ -104,13 +105,19 @@ struct CommitDetailView: View {
     ///
     /// - Parameter commit: 详情显示的提交。
     private func changeset(_ commit: HistoryCommit) -> some View {
-        ChangesetFileList(
+        let scrollIdentity = "\(commit.id)\u{0}\(session.engine.appSettings.defaultMergeDiffModeRaw)"
+
+        return ChangesetFileList(
             files: history.pathOrderedChanges,
             selection: $history.fileSelection,
             expandedPaths: $history.expandedPaths,
             inset: Self.contentInset,
             loadDiff: { history.loadDiff($0) },
-            drag: { CommitFileDragging.provider($0, session: session) }
+            drag: { CommitFileDragging.provider($0, session: session) },
+            scrollIdentity: scrollIdentity,
+            onPriorityChange: { visible, overscan in
+                history.updateDiffPriority(visible: visible, overscan: overscan)
+            }
         ) {
             header(commit)
         } menu: { files in

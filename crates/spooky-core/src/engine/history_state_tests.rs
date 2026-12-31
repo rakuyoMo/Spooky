@@ -916,3 +916,120 @@ fn merge_changes_keeps_large_diff_prunes_vanished_paths_and_filters_path_search(
         );
     });
 }
+
+#[test]
+fn reload_changes_preserves_in_flight_initial_diff_and_replaces_when_metadata_changes() {
+    let persistence = Arc::new(InMemoryPersistence::new(
+        std::path::PathBuf::from("/tmp/spooky-history-reload-inflight-test"),
+        std::path::PathBuf::from("/tmp/spooky-history-reload-inflight-cache"),
+    ));
+    persistence.set_integer(HISTORY_AUTO_EXPAND_KEY, 0);
+
+    let engine = HistoryStateEngine::new(persistence as Arc<dyn PersistencePort>);
+    let commit_id = "1111111111111111111111111111111111111111".to_owned();
+    let commit = crate::history::HistoryCommit {
+        id: commit_id.clone(),
+        tree: "2222222222222222222222222222222222222222".to_owned(),
+        parents: Vec::new(),
+        author: "Tester".to_owned(),
+        author_email: "tester@example.invalid".to_owned(),
+        author_timestamp: 1_700_000_000,
+        committer: "Tester".to_owned(),
+        committer_email: "tester@example.invalid".to_owned(),
+        commit_timestamp: 1_700_000_000,
+        message: "Commit A".to_owned(),
+    };
+    let initial_file = CommitFileChange {
+        path: "foo.swift".to_owned(),
+        original_path: None,
+        status: "M".to_owned(),
+        additions: Some(1),
+        deletions: Some(0),
+    };
+
+    engine.show_commit(Some(commit));
+
+    let load_ticket = engine
+        .prepare_load_changes()
+        .expect("initial changes ticket");
+    let loaded = engine.commit_changes_read(
+        &load_ticket,
+        &super::history_state::PreparedHistoryChanges {
+            files: vec![initial_file.clone()],
+        },
+        false,
+    );
+    assert!(loaded.applied);
+
+    engine.set_expanded_paths(HashSet::from(["foo.swift".to_owned()]));
+
+    // 1. 首次补丁读取仍在途且同一提交的文件元信息未变时，后台刷新不得触发取消重刷。
+    let ticket_1 = engine
+        .prepare_load_diff("foo.swift", false, false)
+        .expect("initial diff ticket");
+    assert!(
+        engine
+            .snapshot()
+            .loading_paths
+            .contains(&"foo.swift".to_owned())
+    );
+
+    let reload_same_ticket = engine
+        .prepare_reload_changes()
+        .expect("reload changes ticket");
+    let merged_same = engine.commit_changes_read(
+        &reload_same_ticket,
+        &super::history_state::PreparedHistoryChanges {
+            files: vec![initial_file],
+        },
+        false,
+    );
+
+    assert!(merged_same.applied);
+    assert!(
+        merged_same.refresh_diff_targets.is_empty(),
+        "in-flight initial diff with unchanged metadata must not be cancelled by reload_changes"
+    );
+    assert!(!ticket_1.cancel.is_cancelled());
+
+    // 2. 若文件元信息已变，则发射刷新目标并通过 `request_id` 原子替换在途票据（不得返回 `None`）。
+    let changed_file = CommitFileChange {
+        path: "foo.swift".to_owned(),
+        original_path: None,
+        status: "M".to_owned(),
+        additions: Some(3),
+        deletions: Some(1),
+    };
+
+    let reload_changed_ticket = engine
+        .prepare_reload_changes()
+        .expect("reload changes changed ticket");
+    let merged_changed = engine.commit_changes_read(
+        &reload_changed_ticket,
+        &super::history_state::PreparedHistoryChanges {
+            files: vec![changed_file],
+        },
+        false,
+    );
+
+    assert_eq!(merged_changed.refresh_diff_targets.len(), 1);
+    assert_eq!(merged_changed.refresh_diff_targets[0].path, "foo.swift");
+
+    let ticket_2 = engine
+        .prepare_load_diff("foo.swift", false, true)
+        .expect("replacement refresh ticket must not be blocked by loading_paths");
+    assert!(ticket_1.cancel.is_cancelled());
+
+    let stale_fail = engine.fail_diff_read(&ticket_1, true);
+    assert!(!stale_fail.loading_removed);
+    assert!(
+        engine
+            .snapshot()
+            .loading_paths
+            .contains(&"foo.swift".to_owned())
+    );
+
+    let final_fail = engine.fail_diff_read(&ticket_2, true);
+    assert!(final_fail.loading_removed);
+    assert!(engine.snapshot().loading_paths.is_empty());
+}

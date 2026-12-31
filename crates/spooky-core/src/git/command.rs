@@ -25,6 +25,12 @@ pub fn is_valid_object_id(value: &str) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+/// 校验完整 Git 对象 ID：仅允许 40 位（SHA-1）或 64 位（SHA-256）小写十六进制串，
+/// 供不可变对象缓存与跨调用不变性前提校验使用。
+pub fn is_full_object_id(value: &str) -> bool {
+    matches!(value.len(), 40 | 64) && is_valid_object_id(value)
+}
+
 /// 跳过受支持的前置全局参数，定位真正的 Git 子命令在参数切片中的索引。
 pub fn git_command_index(arguments: &[String]) -> Option<usize> {
     let mut index = 0usize;

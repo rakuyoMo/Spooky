@@ -14,6 +14,15 @@ struct DiffContentView: View {
         let enabled: Bool
     }
 
+    /// 新快照、有效着色选项或视图模式变化时触发准备或增量补齐任务。
+    private struct TaskKey: Hashable {
+        /// 快照与有效着色选项。
+        let syntax: SyntaxKey
+
+        /// 当前单栏或两栏显示模式。
+        let mode: DiffViewMode
+    }
+
     /// 写操作使用所属会话。
     let session: RepositorySession
 
@@ -99,17 +108,37 @@ struct DiffContentView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             DiffBottomBar(session: session, diff: diff)
         }
-        .task(id: key) {
-            guard hasHunks, prepared?.key != key else { return }
+        .task(id: TaskKey(syntax: key, mode: mode)) {
+            guard hasHunks else {
+                return
+            }
+
+            // 同一快照仅切换视图模式时复用已有语法与全文来源，增量补齐另一侧明细。
+            if let existing = prepared, existing.key == key {
+                guard !existing.content.hasDetails(for: mode) else {
+                    return
+                }
+
+                let updated = await existing.content.ensuringDetails(for: mode, diff: diff)
+
+                guard !Task.isCancelled else {
+                    return
+                }
+
+                prepared = (key, updated)
+                return
+            }
 
             // 任务与快照绑定，迟到的结果不能覆盖换文件或切换着色开关后的内容。
             let entireFile = DiffEntireFile { await session.entireFileDiff(for: snapshot) }
 
-            let content = await DiffRendering(diff: diff, entireFile: entireFile) {
+            let content = await DiffRendering(diff: diff, viewMode: mode, entireFile: entireFile) {
                 key.enabled ? await session.diffSyntax(for: snapshot, diff: diff, entireFile: entireFile) : nil
             }
 
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else {
+                return
+            }
 
             prepared = (key, content)
         }
@@ -149,7 +178,7 @@ struct DiffContentView: View {
                 hunk: hunk,
                 style: style,
                 syntax: rendering?.syntax,
-                highlights: rendering?.highlights[segment.id] ?? [:],
+                highlights: rendering?.highlights(for: segment.id) ?? [:],
                 staged: snapshot.side == .staged,
                 enabled: enabled,
                 presentation: .standalone,
@@ -166,35 +195,161 @@ struct DiffContentView: View {
 
 // MARK: - DiffRendering
 
-/// 补丁的显示数据：语法片段与行内高亮、词级片段一并交给正文，避免先显示纯色再重绘。
+/// 补丁的显示数据：语法片段与按当前视图模式计算的明细一并交给正文，避免先显示纯色再重绘。
 struct DiffRendering {
     /// 两侧全文的语法片段；为空表示着色已完成，但当前补丁按纯文本显示。
     let syntax: DiffSyntax?
 
-    /// 各块的行内高亮，按块元素的身份存放；单栏取用。
-    let highlights: [[Int]: [Int: [Range<Int>]]]
+    /// 各块的行内高亮，按块元素的身份存放；单栏按需计算。
+    let highlights: [[Int]: [Int: [Range<Int>]]]?
 
-    /// 各块的词级片段，按块元素的身份存放；两栏取用。
-    let fragments: [[Int]: [Int: [DiffWordFragment]]]
+    /// 各块的词级片段，按块元素的身份存放；两栏按需计算。
+    let fragments: [[Int]: [Int: [DiffWordFragment]]]?
 
     /// 两侧全文的来源，两栏展开折叠段时取用。
     let entireFile: DiffEntireFile
 
-    /// 各块的行内比较、逐词比较可以与读取、着色两侧全文同时进行。
+    /// 估算当前渲染结果在内存中的字节占用，供有界只读缓存执行容量淘汰。
     @MainActor
-    init(diff: RepositoryDiff, entireFile: DiffEntireFile, loadSyntax: () async -> DiffSyntax?) async {
-        self.entireFile = entireFile
+    var estimatedBytes: Int {
+        var total = 256
+        total = Self.saturatingAdd(total, entireFile.cachedByteCount)
 
-        async let ranges = DiffSegment.highlights(in: diff)
-        async let words = DiffSegment.fragments(in: diff)
-        syntax = await loadSyntax()
-        highlights = await ranges
-        fragments = await words
+        if let syntax {
+            let lineCount = syntax.old.count + syntax.new.count
+            let spanCount = syntax.old.reduce(0) { $0 + $1.count } + syntax.new.reduce(0) { $0 + $1.count }
+            total = Self.saturatingAdd(total, Self.saturatingMultiply(lineCount, 24))
+            total = Self.saturatingAdd(total, Self.saturatingMultiply(spanCount, MemoryLayout<SyntaxSpan>.stride))
+        }
+
+        if let highlights {
+            total = Self.saturatingAdd(total, Self.saturatingMultiply(highlights.count, 64))
+
+            for lines in highlights.values {
+                total = Self.saturatingAdd(total, Self.saturatingMultiply(lines.count, 32))
+
+                for ranges in lines.values {
+                    total = Self.saturatingAdd(
+                        total,
+                        Self.saturatingMultiply(ranges.count, MemoryLayout<Range<Int>>.stride)
+                    )
+                }
+            }
+        }
+
+        if let fragments {
+            total = Self.saturatingAdd(total, Self.saturatingMultiply(fragments.count, 64))
+
+            for lines in fragments.values {
+                total = Self.saturatingAdd(total, Self.saturatingMultiply(lines.count, 32))
+
+                for items in lines.values {
+                    total = Self.saturatingAdd(
+                        total,
+                        Self.saturatingMultiply(items.count, MemoryLayout<DiffWordFragment>.stride)
+                    )
+                }
+            }
+        }
+
+        return total
     }
 
-    /// 一个文件各块的词级片段，键是块序号。
+    /// 直接装配已计算的补丁显示数据。
+    init(
+        syntax: DiffSyntax?,
+        highlights: [[Int]: [Int: [Range<Int>]]]?,
+        fragments: [[Int]: [Int: [DiffWordFragment]]]?,
+        entireFile: DiffEntireFile
+    ) {
+        self.syntax = syntax
+        self.highlights = highlights
+        self.fragments = fragments
+        self.entireFile = entireFile
+    }
+
+    /// 按当前视图模式仅计算所需明细（单栏算行内高亮，两栏算词级片段），并与读取、着色两侧全文并行执行。
+    @MainActor
+    init(
+        diff: RepositoryDiff,
+        viewMode: DiffViewMode,
+        entireFile: DiffEntireFile,
+        loadSyntax: () async -> DiffSyntax?
+    ) async {
+        self.entireFile = entireFile
+
+        switch viewMode {
+        case .unified:
+            async let ranges = DiffSegment.highlights(in: diff)
+            syntax = await loadSyntax()
+            highlights = await ranges
+            fragments = nil
+
+        case .sideBySide:
+            async let words = DiffSegment.fragments(in: diff)
+            syntax = await loadSyntax()
+            highlights = nil
+            fragments = await words
+        }
+    }
+
+    /// 饱和加法，防止超大内存估算发生整数溢出。
+    private static func saturatingAdd(_ lhs: Int, _ rhs: Int) -> Int {
+        let (result, overflow) = lhs.addingReportingOverflow(rhs)
+        return overflow ? Int.max : result
+    }
+
+    /// 饱和乘法，防止超大内存估算发生整数溢出。
+    private static func saturatingMultiply(_ lhs: Int, _ rhs: Int) -> Int {
+        let (result, overflow) = lhs.multipliedReportingOverflow(by: rhs)
+        return overflow ? Int.max : result
+    }
+
+    /// 当前渲染结果是否已包含目标视图模式所需的明细。
+    func hasDetails(for mode: DiffViewMode) -> Bool {
+        switch mode {
+        case .unified: highlights != nil
+        case .sideBySide: fragments != nil
+        }
+    }
+
+    /// 复用已有语法与全文来源，按需增量补齐目标视图模式缺失的明细。
+    func ensuringDetails(for mode: DiffViewMode, diff: RepositoryDiff) async -> Self {
+        guard !hasDetails(for: mode) else {
+            return self
+        }
+
+        switch mode {
+        case .unified:
+            let computed = await DiffSegment.highlights(in: diff)
+
+            return Self(
+                syntax: syntax,
+                highlights: computed,
+                fragments: fragments,
+                entireFile: entireFile
+            )
+
+        case .sideBySide:
+            let computed = await DiffSegment.fragments(in: diff)
+
+            return Self(
+                syntax: syntax,
+                highlights: highlights,
+                fragments: computed,
+                entireFile: entireFile
+            )
+        }
+    }
+
+    /// 一个块的行内高亮，键是块内行序号；单栏取用。
+    func highlights(for segmentID: [Int]) -> [Int: [Range<Int>]] {
+        highlights?[segmentID] ?? [:]
+    }
+
+    /// 一个文件各块的词级片段，键是块序号；两栏取用。
     func fragments(of file: DiffFile) -> [Int: [Int: [DiffWordFragment]]] {
-        Dictionary(uniqueKeysWithValues: file.hunks.map { ($0.id, fragments[[file.id, $0.id]] ?? [:]) })
+        Dictionary(uniqueKeysWithValues: file.hunks.map { ($0.id, fragments?[[file.id, $0.id]] ?? [:]) })
     }
 }
 

@@ -2,7 +2,7 @@
 
 use unicode_normalization::UnicodeNormalization;
 
-use crate::git::{GitRunner, LOG_OPTIONS, is_valid_object_id};
+use crate::git::{GitRunner, LOG_OPTIONS, is_full_object_id, is_valid_object_id};
 use crate::history::commit::materialize_history_commits;
 use crate::history::{
     CommitDiffRaw, CommitFileChange, DiffOptions, HISTORY_COMMIT_FORMAT, HistoryCommitIndex,
@@ -221,13 +221,13 @@ impl RepositoryFileViews {
             .find(|entry| entry.path.nfc().eq(path.nfc())))
     }
 
-    /// 读取普通文件条目的原始内容字节；目录与子模块拒绝读取。
+    /// 读取普通文件条目的原始内容字节；目录、子模块与非完整哈希拒绝读取。
     pub async fn contents(
         &self,
         entry: &TreeEntry,
         cancel: CancelToken,
     ) -> Result<Vec<u8>, FileViewsError> {
-        if entry.entry_type != "blob" || !is_valid_object_id(&entry.object_id) {
+        if entry.entry_type != "blob" || !is_full_object_id(&entry.object_id) {
             return Err(FileViewsError::InvalidQuery);
         }
 

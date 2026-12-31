@@ -238,31 +238,7 @@ extension FileHistoryDirectoryState {
                 }
             }
 
-            guard requests[path] == ticket.requestID, !Task.isCancelled else {
-                _ = core.failLoadRead(ticket: ticket, cancelled: true)
-                return
-            }
-
-            let outcome = try core.commitLoadRead(
-                ticket: ticket,
-                prepared: prepared,
-                cancelled: false
-            )
-
-            guard outcome.applied else {
-                return
-            }
-
-            if let target = outcome.target {
-                targets[path] = target
-            }
-
-            if let diff = outcome.diff {
-                diffs[path] = diff
-            }
-
-            loadingPaths.remove(path)
-            tasks[path] = nil
+            try applyPreparedLoadRead(ticket: ticket, prepared: prepared)
         } catch {
             let cancelled = Task.isCancelled
                 || error is CancellationError
@@ -280,6 +256,49 @@ extension FileHistoryDirectoryState {
 
             loadingPaths.remove(path)
             tasks[path] = nil
+        }
+    }
+
+    /// 在 `prepareLoadRead` 返回后同步提交目录单文件结果或走取消收尾，确保双侧 `loadingPaths` 与任务表同步清零。
+    func applyPreparedLoadRead(
+        ticket: HeadlessDirectoryFileLoadTicket,
+        prepared: HeadlessPreparedDirectoryFileLoad
+    ) throws {
+        let path = ticket.path
+
+        guard requests[path] == ticket.requestID, !Task.isCancelled else {
+            if core.failLoadRead(ticket: ticket, cancelled: true), requests[path] == ticket.requestID {
+                loadingPaths.remove(path)
+                tasks[path] = nil
+            }
+
+            return
+        }
+
+        let outcome = try core.commitLoadRead(
+            ticket: ticket,
+            prepared: prepared,
+            cancelled: false
+        )
+
+        if
+            requests[path] == ticket.requestID,
+            outcome.loadingRemoved || !core.snapshot.loadingPaths.contains(path)
+        {
+            loadingPaths.remove(path)
+            tasks[path] = nil
+        }
+
+        guard outcome.applied else {
+            return
+        }
+
+        if let target = outcome.target {
+            targets[path] = target
+        }
+
+        if let diff = outcome.diff {
+            diffs[path] = diff
         }
     }
 

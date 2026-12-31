@@ -40,6 +40,7 @@ extension RepositoryWindowController {
         let detail = NSHostingController(
             rootView: StashDetailView(session: session)
                 .environment(\.appSettings, session.engine.appSettings)
+                .environment(\.readOnlyDiffCache, session.readOnlyDiffCache)
         )
         detail.sizingOptions = [.minSize]
         let detailItem = NSSplitViewItem(viewController: detail)

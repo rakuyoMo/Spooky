@@ -425,6 +425,28 @@ extension CommitFileDiffSource {
                     )
                 }
             },
+            blobSyntaxLoader: { oldObjectID, oldPath, newObjectID, newPath, warningBytes in
+                guard
+                    let spans = try await runner.highlightDiffBlobs(
+                        oldObjectID: oldObjectID,
+                        oldPath: oldPath,
+                        newObjectID: newObjectID,
+                        newPath: newPath,
+                        warningBytes: warningBytes
+                    )
+                else {
+                    return nil
+                }
+
+                return DiffSyntax(old: spans.old, new: spans.new)
+            },
+            newBlobLinesLoader: { newObjectID in
+                guard let data = try? await runner.readBlob(objectID: newObjectID) else {
+                    return nil
+                }
+
+                return DiffEntireFile.splitBlobLines(data)
+            },
             imageLoader: { diffFile in
                 try await DiffImageSource(runner: runner).contents(
                     of: diffFile,

@@ -374,3 +374,86 @@ final class GitOperationSinkAdapter: FfiGitOperationSink {
         }
     }
 }
+
+// MARK: - Blob Reading & Diff Syntax
+
+extension GitRunner {
+    /// 直接经 Rust 核心与不可变缓存按双侧完整 Blob 哈希批量读取并并行着色；
+    /// 禁用、纯文本、超限或非 Blob 对象正常返回 `nil`；非法或缩写哈希、对象缺失、Git / SSH 失败或取消时抛出对应错误。
+    ///
+    /// - Parameters:
+    ///   - oldObjectID: 旧版完整 Blob 对象哈希；新增文件时为空。
+    ///   - oldPath: 旧版文件路径。
+    ///   - newObjectID: 新版完整 Blob 对象哈希；删除文件时为空。
+    ///   - newPath: 新版文件路径。
+    ///   - scope: 可选视图作用域，同作用域新请求会非阻塞抢占旧任务。
+    ///   - syntaxEnabled: 语法着色总开关。
+    ///   - diffSyntaxEnabled: Diff 语法着色子开关。
+    ///   - warningBytes: 单侧允许着色的最大字节上限。
+    ///   - coordinator: 执行着色的协调器；默认复用进程级共享实例与缓存。
+    public func highlightDiffBlobs(
+        oldObjectID: String?,
+        oldPath: String,
+        newObjectID: String?,
+        newPath: String,
+        scope: String? = nil,
+        syntaxEnabled: Bool = true,
+        diffSyntaxEnabled: Bool = true,
+        warningBytes: Int,
+        coordinator: SyntaxHighlightCoordinator = .shared
+    ) async throws -> (old: [[SyntaxSpan]], new: [[SyntaxSpan]])? {
+        try Task.checkCancellation()
+        try await remote?.requireBundledWrapper()
+
+        let request = FfiGitDiffBlobsRequest(
+            scope: scope,
+            oldOid: oldObjectID,
+            oldPath: oldPath,
+            newOid: newObjectID,
+            newPath: newPath,
+            syntaxEnabled: syntaxEnabled,
+            diffSyntaxEnabled: diffSyntaxEnabled,
+            warningBytes: UInt64(max(0, warningBytes))
+        )
+
+        let ffiRunner = ffi
+        let ffiCoordinator = coordinator.ffiCoordinator
+        let result: FfiDiffSyntaxHighlightResult?
+
+        do {
+            // 经 `withRustCancellation` 透传取消并等待底层子进程清理完毕后再返回。
+            result = try await withRustCancellation { token in
+                try await ffiCoordinator.highlightDiffBlobs(
+                    runner: ffiRunner,
+                    request: request,
+                    cancel: token
+                )
+            }
+        } catch {
+            throw HistoryErrorMapping.mapHistoryError(error)
+        }
+
+        try Task.checkCancellation()
+
+        guard let result else {
+            return nil
+        }
+
+        return (
+            old: SyntaxSpan.decodeLines(from: result.oldSpansBlob),
+            new: SyntaxSpan.decodeLines(from: result.newSpansBlob)
+        )
+    }
+
+    /// 按完整对象哈希读取不可变 Blob 原始内容；复用运行时不可变缓存并禁用交互提示。
+    ///
+    /// - Parameter objectID: 完整的 40 位（SHA-1）或 64 位（SHA-256）小写十六进制对象哈希。
+    /// - Throws: 对象哈希非法或缩写时抛出 ``RepositoryReadError/invalidQuery``，Git 或 SSH 失败时抛出 ``GitError``。
+    public func readBlob(objectID: String) async throws -> Data {
+        guard GitObjectID.isFull(objectID) else {
+            throw RepositoryReadError.invalidQuery
+        }
+
+        return try await allowingInteraction(false).immutableRun(["cat-file", "blob", objectID])
+    }
+}

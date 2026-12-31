@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::file_views::{RepositoryFileViews, STORED_PATH_OPTIONS};
 use crate::files::RepositoryFiles;
-use crate::git::{GitExecutionOptions, GitRunner, is_valid_object_id};
+use crate::git::{GitExecutionOptions, GitRunner, is_full_object_id};
 use crate::runtime::CancelToken;
 
 use super::{
@@ -245,13 +245,13 @@ pub(crate) async fn read_version_contents(
     }
 }
 
-/// 按对象哈希读取不可变 blob 内容，校验哈希合法后复用执行器缓存。
+/// 按完整对象哈希读取不可变 blob 内容，校验哈希合法后复用执行器缓存。
 pub(crate) async fn read_blob(
     runner: &GitRunner,
     object: &str,
     cancel: CancelToken,
 ) -> Result<Vec<u8>, ExternalToolServiceError> {
-    if !is_valid_object_id(object) {
+    if !is_full_object_id(object) {
         return Err(ExternalToolServiceError::InvalidQuery);
     }
 
@@ -302,7 +302,7 @@ async fn head_commit(
     let hash_text = String::from_utf8_lossy(&result.stdout);
     let hash = hash_text.trim();
 
-    if result.exit_code() == Some(0) && is_valid_object_id(hash) {
+    if result.exit_code() == Some(0) && is_full_object_id(hash) {
         Ok(Some(hash.to_owned()))
     } else {
         Ok(None)

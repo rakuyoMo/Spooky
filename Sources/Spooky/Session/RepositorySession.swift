@@ -53,6 +53,10 @@ final class RepositorySession {
     /// 服务器仓库与工作树在这台 Mac 上的挂载位置。
     let mounts: RepositoryMountState
 
+    /// 当前会话内各只读 Diff 视图共享的有界 LRU 渲染与图片缓存。
+    @ObservationIgnored
+    let readOnlyDiffCache = ReadOnlyDiffCache()
+
     /// 窗口负责呈现导出、保存补丁与比较版本的对话框。
     var onRevisionRequest: ((RevisionRequest) -> Void)? = nil
 
@@ -557,6 +561,7 @@ extension RepositorySession {
 
         fileCache?.removeAll()
         fileCache = nil
+        readOnlyDiffCache.clear()
         workingTreeFilesTask?.cancel()
         workingTreeFilesTask = nil
         workingTreeFiles = WorkingTreeFileListing()

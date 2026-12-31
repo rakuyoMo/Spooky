@@ -53,6 +53,7 @@ struct RevisionComparisonView: View {
                 commitList
             }
         }
+        .environment(\.readOnlyDiffCache, session.readOnlyDiffCache)
     }
 
     /// 顶栏：基准 → 目标、视图切换与关闭按钮；窄时标题从中间截断，分段控件的占位最窄让到 141 pt，控件本身仍按文字宽度画出。
@@ -129,7 +130,11 @@ struct RevisionComparisonView: View {
             files: state.filteredChanges,
             selection: $state.fileSelection,
             expandedPaths: $state.expandedPaths,
-            loadDiff: { state.loadDiff($0) }
+            loadDiff: { state.loadDiff($0) },
+            scrollIdentity: state.sessionIdentity,
+            onPriorityChange: { visible, overscan in
+                state.updateDiffPriority(visible: visible, overscan: overscan)
+            }
         ) {
             ChangesetSummaryBar(
                 changes: state.filteredChanges,

@@ -41,13 +41,17 @@ struct ImageDiffView: View {
     /// 读取两侧的图片字节或缺失的 LFS 对象信息。
     let load: () async throws -> DiffImageContents
 
-    /// 已解码的两侧图片；为空表示还在读取。
-    @State
-    private var images: ImagePair? = nil
+    /// 当前仓库会话共享的只读 Diff 缓存；仅用于变更集图片对照（`.top`），独立测试未注入时为空。
+    @Environment(\.readOnlyDiffCache)
+    private var readOnlyDiffCache
 
-    /// 读取或解码失败。
+    /// 已解码的两侧图片（按当前 `id` 绑定）；用于未命中缓存、独立视图或未下载 LFS 占位态的局部展示。
     @State
-    private var failed = false
+    private var loaded: (id: String, images: ImagePair)? = nil
+
+    /// 读取或解码失败的标识；切换 `id` 时自动失效。
+    @State
+    private var failedID: String? = nil
 
     /// 当前比较方式。
     @State
@@ -63,16 +67,20 @@ struct ImageDiffView: View {
 
     /// 动作条、图片区与读取状态。
     var body: some View {
-        let centersContent = !failed && (images?.hasDecodedImage ?? false)
+        let cachedPair = activeCache?.image(for: ReadOnlyDiffCache.ImageKey(id: id))
+        let resolvedImages: ImagePair? = cachedPair.map(ImagePair.init)
+            ?? (loaded?.id == id ? loaded?.images : nil)
+        let isFailed = resolvedImages == nil && failedID == id
+        let centersContent = !isFailed && (resolvedImages?.hasDecodedImage ?? false)
 
         VStack(spacing: 0) {
             if placement == .top {
-                actionBar.frame(height: 30)
+                actionBar(images: resolvedImages).frame(height: 30)
                 Divider()
             }
 
             // 工作区里图片区占满动作条以上的空间，变更集里按图片高度排列；图片连同标签与说明在区内竖直居中。
-            content
+            content(images: resolvedImages, failed: isFailed)
                 .frame(
                     maxWidth: .infinity,
                     maxHeight: placement == .bottom ? .infinity : nil,
@@ -87,15 +95,46 @@ struct ImageDiffView: View {
 
             if placement == .bottom {
                 Divider()
-                actionBar.frame(height: 40)
+                actionBar(images: resolvedImages).frame(height: 40)
             }
         }
         .task(id: id) { await reload() }
     }
 
+    /// 仅变更集只读图片（`.top`）使用会话级缓存，工作区可变图片（`.bottom`）始终直读最新快照。
+    private var activeCache: ReadOnlyDiffCache? {
+        placement == .top ? readOnlyDiffCache : nil
+    }
+
+    /// 仓库里的图片文件：Git 判定为二进制或属于 Git LFS 指针变更，且扩展名属于图片类型。
+    nonisolated static func isImage(_ file: DiffFile, path: String) -> Bool {
+        (file.isBinary || file.isLFSPointerDiff) && isImageExtension(path)
+    }
+
+    /// 路径的文件名扩展名是否属于图片类型；目录名里的点号与无基名隐藏文件不视为扩展名。
+    nonisolated static func isImageExtension(_ path: String) -> Bool {
+        let fileName = path.split(separator: "/").last ?? ""
+
+        guard let dot = fileName.lastIndex(of: "."), dot > fileName.startIndex else {
+            return false
+        }
+
+        let pathExtension = String(fileName[fileName.index(after: dot)...]).lowercased()
+
+        guard !pathExtension.isEmpty else {
+            return false
+        }
+
+        if UTType(filenameExtension: pathExtension)?.conforms(to: .image) ?? false {
+            return true
+        }
+
+        return fallbackImageExtensions.contains(pathExtension)
+    }
+
     /// 读取中、失败、LFS 对象未下载与两种比较方式。
     @ViewBuilder
-    private var content: some View {
+    private func content(images: ImagePair?, failed: Bool) -> some View {
         if failed {
             Text(AppLocalization.text("diff.imageFailed"))
                 .foregroundStyle(.secondary)
@@ -128,7 +167,7 @@ struct ImageDiffView: View {
 
     /// 两侧都在且至少一侧有可显示图片时才出现比较方式与 One-Up 的版本切换；两组分段控件用常规尺寸，相隔 7 pt。
     @ViewBuilder
-    private var actionBar: some View {
+    private func actionBar(images: ImagePair?) -> some View {
         HStack(spacing: 7) {
             if let images, images.old != nil, images.new != nil, images.hasDecodedImage {
                 Picker(AppLocalization.text("diff.imageMode"), selection: $mode) {
@@ -153,32 +192,6 @@ struct ImageDiffView: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 20)
-    }
-
-    /// 仓库里的图片文件：Git 判定为二进制或属于 Git LFS 指针变更，且扩展名属于图片类型。
-    nonisolated static func isImage(_ file: DiffFile, path: String) -> Bool {
-        (file.isBinary || file.isLFSPointerDiff) && isImageExtension(path)
-    }
-
-    /// 路径的文件名扩展名是否属于图片类型；目录名里的点号与无基名隐藏文件不视为扩展名。
-    nonisolated static func isImageExtension(_ path: String) -> Bool {
-        let fileName = path.split(separator: "/").last ?? ""
-
-        guard let dot = fileName.lastIndex(of: "."), dot > fileName.startIndex else {
-            return false
-        }
-
-        let pathExtension = String(fileName[fileName.index(after: dot)...]).lowercased()
-
-        guard !pathExtension.isEmpty else {
-            return false
-        }
-
-        if UTType(filenameExtension: pathExtension)?.conforms(to: .image) ?? false {
-            return true
-        }
-
-        return fallbackImageExtensions.contains(pathExtension)
     }
 
     /// 当前要显示的版本：Two-Up 两侧都显示，One-Up 只显示选中的一侧，单侧图片只有那一侧。
@@ -213,10 +226,30 @@ struct ImageDiffView: View {
         return max(0, min(1, availableWidth / width, availableHeight / height))
     }
 
-    /// 读取字节并解码；任何已读到字节的一侧解码失败都按读取失败处理，缺失 LFS 对象保留占位状态。
+    /// 读取字节并解码；命中缓存时直接短路，任何已读到字节的一侧解码失败都按读取失败处理，缺失 LFS 对象不写回缓存。
     private func reload() async {
-        images = nil
-        failed = false
+        let cacheKey = ReadOnlyDiffCache.ImageKey(id: id)
+
+        if let activeCache, let cached = activeCache.image(for: cacheKey) {
+            // 将命中缓存的解码结果同步保留至局部状态，避免在屏期间被图片桶淘汰后重绘回退为加载占位。
+            if loaded?.id != id {
+                loaded = (id, ImagePair(cached))
+            }
+
+            if failedID == id {
+                failedID = nil
+            }
+
+            return
+        }
+
+        if loaded?.id != id {
+            loaded = nil
+        }
+
+        if failedID == id {
+            failedID = nil
+        }
 
         do {
             let contents = try await load()
@@ -227,14 +260,28 @@ struct ImageDiffView: View {
                 return
             }
 
-            images = ImagePair(old: old, new: new)
-            failed = old == nil && new == nil
+            let pair = ImagePair(old: old, new: new)
+
+            if old == nil, new == nil {
+                loaded = nil
+                failedID = id
+                return
+            }
+
+            loaded = (id, pair)
+            failedID = nil
+
+            // 仅当两侧均不含未下载的 Git LFS 占位且至少一侧解码成功时写回会话缓存。
+            if let cacheable = pair.cacheablePair {
+                activeCache?.storeImage(cacheable, for: cacheKey)
+            }
         } catch {
             guard !Task.isCancelled else {
                 return
             }
 
-            failed = true
+            loaded = nil
+            failedID = id
         }
     }
 }
@@ -358,7 +405,7 @@ private struct CheckerboardView: View {
 // MARK: - DecodedImage
 
 /// 解码后的一侧图片、它的像素尺寸与原始字节。
-private struct DecodedImage {
+struct DecodedImage {
     /// 图片。
     let image: NSImage
 
@@ -367,6 +414,21 @@ private struct DecodedImage {
 
     /// 原始字节，用于显示文件大小。
     let data: Data
+
+    /// 估算图片在内存中的字节占用：解码位图像素（宽 × 高 × 4）加原始字节数。
+    var estimatedBytes: Int {
+        let width = max(0, Int(pixels.width.rounded(.up)))
+        let height = max(0, Int(pixels.height.rounded(.up)))
+        let (pixelCount, pixelOverflow) = width.multipliedReportingOverflow(by: height)
+        let (bitmapBytes, bitmapOverflow) = pixelCount.multipliedReportingOverflow(by: 4)
+
+        if pixelOverflow || bitmapOverflow {
+            return Int.max
+        }
+
+        let (total, totalOverflow) = bitmapBytes.addingReportingOverflow(data.count)
+        return totalOverflow ? Int.max : total
+    }
 
     /// 不能解码的数据视为读取失败。
     init(_ data: Data) throws {
@@ -434,6 +496,32 @@ private struct ImagePair {
     /// 至少一侧已解码出图片。
     var hasDecodedImage: Bool {
         old?.decodedImage != nil || new?.decodedImage != nil
+    }
+
+    /// 两侧均不含未下载的 Git LFS 占位且至少一侧解码成功时，转换为可缓存的图片对。
+    var cacheablePair: ImageDiffPair? {
+        if case .missingLFSObject = old {
+            return nil
+        }
+
+        if case .missingLFSObject = new {
+            return nil
+        }
+
+        let pair = ImageDiffPair(old: old?.decodedImage, new: new?.decodedImage)
+        return pair.hasDecodedImage ? pair : nil
+    }
+
+    /// 直接装配两侧解码状态。
+    init(old: DecodedSide?, new: DecodedSide?) {
+        self.old = old
+        self.new = new
+    }
+
+    /// 从已缓存的已解码图片对构造视图展示状态。
+    init(_ cached: ImageDiffPair) {
+        old = cached.old.map(DecodedSide.image)
+        new = cached.new.map(DecodedSide.image)
     }
 }
 

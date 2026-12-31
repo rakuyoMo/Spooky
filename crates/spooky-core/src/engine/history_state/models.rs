@@ -511,6 +511,9 @@ pub struct HistoryDiffTicket {
     /// 补丁子代次。
     pub diff_generation: u64,
 
+    /// 单文件补丁请求序号，用于同路径原子替换时隔离迟到的旧票据。
+    pub request_id: u64,
+
     /// 所属提交完整哈希。
     pub commit_id: String,
 

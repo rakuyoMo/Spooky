@@ -88,13 +88,13 @@ struct ActiveScopeSlot {
 type FileCacheKey = (Vec<u8>, String);
 
 /// Diff 双侧指纹缓存键：（指纹摘要，旧版语言名，新版语言名）。
-type DiffCacheKey = (Vec<u8>, Option<String>, Option<String>);
+pub(super) type DiffCacheKey = (Vec<u8>, Option<String>, Option<String>);
 
 /// 共享只读的单文件紧凑语法缓冲区。
 type SyntaxBlob = Arc<Vec<u8>>;
 
 /// 共享只读的 Diff 双侧紧凑语法缓冲区对。
-type DiffBlobs = (SyntaxBlob, SyntaxBlob);
+pub(super) type DiffBlobs = (SyntaxBlob, SyntaxBlob);
 
 /// 跨平台语法着色协调器，提供去重缓存、作用域抢占与非阻塞取消调度。
 pub struct SyntaxHighlightCoordinator {
@@ -290,9 +290,31 @@ impl SyntaxHighlightCoordinator {
         }
 
         let lease = self.acquire_scope_lease(request.scope.as_deref());
+
+        self.run_diff_highlight_with_lease(
+            request.scope.as_deref(),
+            lease,
+            cache_key,
+            request.old_text,
+            request.new_text,
+            cancel,
+        )
+        .await
+    }
+
+    /// 在既定作用域租约下执行 Diff 双侧并行着色、代际校验与缓存写回，供全文与 Blob 路径复用。
+    pub(super) async fn run_diff_highlight_with_lease(
+        &self,
+        scope: Option<&str>,
+        lease: ScopeLease,
+        cache_key: DiffCacheKey,
+        old_text: String,
+        new_text: String,
+        cancel: CancelToken,
+    ) -> Option<EncodedDiffHighlight> {
         let worker_cancel = lease.combined_cancel.clone();
-        let old_text = request.old_text;
-        let new_text = request.new_text;
+        let old_lang = cache_key.1.clone();
+        let new_lang = cache_key.2.clone();
 
         #[cfg(test)]
         let gate = self.current_test_gate();
@@ -328,9 +350,9 @@ impl SyntaxHighlightCoordinator {
 
         let valid = !cancel.is_cancelled()
             && !lease.combined_cancel.is_cancelled()
-            && self.is_generation_current(request.scope.as_deref(), lease.generation);
+            && self.is_generation_current(scope, lease.generation);
 
-        self.release_scope_lease(request.scope.as_deref(), lease.generation);
+        self.release_scope_lease(scope, lease.generation);
 
         let (old_blob, new_blob) = result.filter(|_| valid)?;
         self.insert_diff_cache(cache_key, (Arc::clone(&old_blob), Arc::clone(&new_blob)));
@@ -339,7 +361,7 @@ impl SyntaxHighlightCoordinator {
     }
 
     /// 取消指定作用域当前正在运行的旧任务。
-    fn cancel_scope(&self, scope: Option<&str>) {
+    pub(super) fn cancel_scope(&self, scope: Option<&str>) {
         let Some(scope_key) = scope else {
             return;
         };
@@ -352,7 +374,7 @@ impl SyntaxHighlightCoordinator {
     }
 
     /// 为指定作用域分配新代际并抢占取消旧槽位。
-    fn acquire_scope_lease(&self, scope: Option<&str>) -> ScopeLease {
+    pub(super) fn acquire_scope_lease(&self, scope: Option<&str>) -> ScopeLease {
         let generation = self.next_generation.fetch_add(1, Ordering::Relaxed) + 1;
         let combined_cancel = CancelToken::new();
 
@@ -376,7 +398,7 @@ impl SyntaxHighlightCoordinator {
     }
 
     /// 核对当前代际是否仍未被同作用域新请求取代。
-    fn is_generation_current(&self, scope: Option<&str>, generation: u64) -> bool {
+    pub(super) fn is_generation_current(&self, scope: Option<&str>, generation: u64) -> bool {
         let Some(scope_key) = scope else {
             return true;
         };
@@ -389,7 +411,7 @@ impl SyntaxHighlightCoordinator {
     }
 
     /// 任务结束时仅清理与当前代际一致的作用域槽位。
-    fn release_scope_lease(&self, scope: Option<&str>, generation: u64) {
+    pub(super) fn release_scope_lease(&self, scope: Option<&str>, generation: u64) {
         let Some(scope_key) = scope else {
             return;
         };
@@ -418,7 +440,7 @@ impl SyntaxHighlightCoordinator {
     }
 
     /// 查询 Diff 指纹缓存。
-    fn lookup_diff_cache(&self, key: &DiffCacheKey) -> Option<DiffBlobs> {
+    pub(super) fn lookup_diff_cache(&self, key: &DiffCacheKey) -> Option<DiffBlobs> {
         self.diff_cache.lock().ok()?.get(key)
     }
 
@@ -439,12 +461,12 @@ impl SyntaxHighlightCoordinator {
 }
 
 /// 单次调度的作用域租约，确保 Drop 时自动触发内部取消避免空跑。
-struct ScopeLease {
+pub(super) struct ScopeLease {
     /// 分配给本次请求的代数编号。
-    generation: u64,
+    pub(super) generation: u64,
 
     /// 与该请求绑定的内部取消令牌。
-    combined_cancel: CancelToken,
+    pub(super) combined_cancel: CancelToken,
 }
 
 impl Drop for ScopeLease {

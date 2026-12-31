@@ -79,6 +79,7 @@ extension RepositoryWindowController {
         let detail = NSHostingController(
             rootView: PullRequestDetailView(session: session)
                 .environment(\.appSettings, session.engine.appSettings)
+                .environment(\.readOnlyDiffCache, session.readOnlyDiffCache)
         )
         detail.sizingOptions = [.minSize]
 

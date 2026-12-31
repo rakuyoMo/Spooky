@@ -349,19 +349,22 @@ struct FileHistoryDetailView: View {
     @Environment(\.colorScheme)
     private var colorScheme
 
-    /// 没有选中提交时显示空状态。
+    /// 没有选中提交时显示空状态，并向下游只读 Diff 视图注入会话级渲染缓存。
     var body: some View {
-        if let commit = state.selectedCommit {
-            VStack(spacing: 0) {
-                header(commit)
+        Group {
+            if let commit = state.selectedCommit {
+                VStack(spacing: 0) {
+                    header(commit)
 
-                content(commit)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    content(commit)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .reloadsOnDiffPreferenceChange { state.reloadDiffs() }
+            } else {
+                EmptyStateView(title: AppLocalization.text("history.noSelection"), message: "", symbol: "doc.text")
             }
-            .reloadsOnDiffPreferenceChange { state.reloadDiffs() }
-        } else {
-            EmptyStateView(title: AppLocalization.text("history.noSelection"), message: "", symbol: "doc.text")
         }
+        .environment(\.readOnlyDiffCache, session.readOnlyDiffCache)
     }
 
     /// 动作条：查看这个版本的 Blame、回到提交与比较第一父提交。

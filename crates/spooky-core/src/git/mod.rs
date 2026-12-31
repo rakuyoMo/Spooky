@@ -7,6 +7,7 @@ use crate::ssh::config::default_ssh_executable;
 
 pub mod auth;
 pub mod cache;
+pub mod cat_file;
 pub mod command;
 pub mod error;
 pub mod queue;
@@ -23,10 +24,14 @@ pub use cache::{
     DEFAULT_IMMUTABLE_CACHE_BYTES, DEFAULT_IMMUTABLE_CACHE_COUNT, ImmutableReadCache,
     ImmutableReadKey,
 };
+pub use cat_file::{
+    CachedBlobLookup, CatFileBatchError, MalformedCatFileBatch, blob_cache_key,
+    lookup_blobs_cached, parse_cat_file_batch_objects, read_blobs_cached,
+};
 pub use command::{
     COMMON_REMOVED_GIT_ENV_VARS, FIXED_GIT_ENV_VARS, LOG_OPTIONS, build_credential_scope_options,
-    git_command_index, git_command_name, global_git_options, is_git_read_only, is_valid_object_id,
-    requires_local_authentication,
+    git_command_index, git_command_name, global_git_options, is_full_object_id, is_git_read_only,
+    is_valid_object_id, requires_local_authentication,
 };
 pub use error::{GitCommandResult, GitError, GitErrorKind, GitExecutionError, classify_git_error};
 pub use queue::{

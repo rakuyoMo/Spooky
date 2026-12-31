@@ -22,6 +22,24 @@ pub mod references_paging;
 
 pub use models::*;
 
+/// 按路径跟踪的在途单文件补丁读取上下文，支持请求号原子替换与后台刷新元信息比对。
+pub(super) struct ActiveHistoryDiff {
+    /// 单调递增的请求序号。
+    pub request_id: u64,
+
+    /// 本次读取专属取消令牌。
+    pub cancel: Arc<CancelToken>,
+
+    /// 发起读取时对应的文件元信息快照。
+    pub file: CommitFileChange,
+
+    /// 本次读取是否已放行大 Diff。
+    pub show_large: bool,
+
+    /// 本次读取是否为后台静默刷新。
+    pub refreshing: bool,
+}
+
 /// `HistoryStateEngine` 受互斥锁保护的内部状态。
 pub(super) struct HistoryStateInner {
     /// 读取页大小、合并模式、Diff 选项与自动展开阈值的持久化端口。
@@ -162,8 +180,11 @@ pub(super) struct HistoryStateInner {
     /// 当前在途变更集读取取消令牌。
     pub change_cancel: Option<Arc<CancelToken>>,
 
-    /// 按路径记录的在途补丁读取取消令牌。
-    pub diff_cancels: HashMap<String, Arc<CancelToken>>,
+    /// 按路径记录的在途补丁读取上下文（请求号、取消令牌、文件快照与读取意图）。
+    pub diff_cancels: HashMap<String, ActiveHistoryDiff>,
+
+    /// 单文件补丁请求单调递增序号，用于在途升级替换时隔离迟到结果。
+    pub diff_request_seq: u64,
 
     /// 当前在途分支基准比较取消令牌。
     pub comparison_cancel: Option<Arc<CancelToken>>,
@@ -265,6 +286,7 @@ impl HistoryStateInner {
             count_cancel: None,
             change_cancel: None,
             diff_cancels: HashMap::new(),
+            diff_request_seq: 0,
             comparison_cancel: None,
             generation: 0,
             page_generation: 0,
@@ -615,7 +637,7 @@ fn collect_all_cancels(guard: &mut HistoryStateInner) -> Vec<Arc<CancelToken>> {
         cancels.push(cancel);
     }
 
-    cancels.extend(guard.diff_cancels.drain().map(|(_, cancel)| cancel));
+    cancels.extend(guard.diff_cancels.drain().map(|(_, entry)| entry.cancel));
     cancels
 }
 

@@ -28,10 +28,11 @@ use super::extension_state_models::{
     FfiPreparedStashChanges, FfiPreparedStashDiff, FfiPreparedStashRefresh,
     FfiPreparedSubmoduleRefresh, FfiPreparedWorktreeRefresh, FfiReflogPageOutcome,
     FfiReflogPageTicket, FfiReflogSelectionResult, FfiReflogStateSnapshot, FfiStashChangesOutcome,
-    FfiStashChangesTicket, FfiStashDiffOutcome, FfiStashDiffTicket, FfiStashExpandAllOutcome,
-    FfiStashRefreshOutcome, FfiStashRefreshTicket, FfiStashSelectionId, FfiStashStateSnapshot,
-    FfiSubmoduleRefreshOutcome, FfiSubmoduleRefreshTicket, FfiSubmoduleStateSnapshot,
-    FfiWorktreeRefreshOutcome, FfiWorktreeRefreshTicket, FfiWorktreeStateSnapshot,
+    FfiStashChangesTicket, FfiStashDiffFailOutcome, FfiStashDiffOutcome, FfiStashDiffTicket,
+    FfiStashExpandAllOutcome, FfiStashRefreshOutcome, FfiStashRefreshTicket, FfiStashSelectionId,
+    FfiStashStateSnapshot, FfiSubmoduleRefreshOutcome, FfiSubmoduleRefreshTicket,
+    FfiSubmoduleStateSnapshot, FfiWorktreeRefreshOutcome, FfiWorktreeRefreshTicket,
+    FfiWorktreeStateSnapshot,
 };
 use super::history_state_engine::FfiHistoryStateEngine;
 use super::{
@@ -376,8 +377,12 @@ impl FfiStashStateEngine {
     }
 
     /// 在主线程同步处理储藏单文件补丁失败或取消。
-    pub fn fail_diff_read(&self, ticket: Arc<FfiStashDiffTicket>) -> bool {
-        self.inner.fail_diff_read(&ticket.inner)
+    pub fn fail_diff_read(
+        &self,
+        ticket: Arc<FfiStashDiffTicket>,
+        cancelled: bool,
+    ) -> FfiStashDiffFailOutcome {
+        self.inner.fail_diff_read(&ticket.inner, cancelled).into()
     }
 
     /// 异步执行单文件补丁读取。

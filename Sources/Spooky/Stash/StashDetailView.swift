@@ -20,26 +20,29 @@ struct StashDetailView: View {
     @State
     private var hovering = false
 
-    /// 单选、多选与未选三种状态。
+    /// 单选、多选与未选三种状态，并向下游只读 Diff 视图注入会话级渲染缓存。
     var body: some View {
         let stashes = session.stashes
 
-        if let stash = stashes.selectedStash {
-            detail(stash)
-        } else if stashes.selectedIDs.count > 1 {
-            EmptyStateView(
-                title: AppLocalization.text("stash.multiple", stashes.selectedIDs.count),
-                message: "",
-                symbol: "tray.2"
-            ) {
-                EmptyStateButton(AppLocalization.text("stash.deleteButton")) {
-                    session.deleteStashes(stashes.selectedStashes)
+        Group {
+            if let stash = stashes.selectedStash {
+                detail(stash)
+            } else if stashes.selectedIDs.count > 1 {
+                EmptyStateView(
+                    title: AppLocalization.text("stash.multiple", stashes.selectedIDs.count),
+                    message: "",
+                    symbol: "tray.2"
+                ) {
+                    EmptyStateButton(AppLocalization.text("stash.deleteButton")) {
+                        session.deleteStashes(stashes.selectedStashes)
+                    }
+                    .disabled(!session.canDelete(stashes.selectedStashes))
                 }
-                .disabled(!session.canDelete(stashes.selectedStashes))
+            } else {
+                EmptyStateView(title: AppLocalization.text("stash.noSelection"), message: "", symbol: "tray")
             }
-        } else {
-            EmptyStateView(title: AppLocalization.text("stash.noSelection"), message: "", symbol: "tray")
         }
+        .environment(\.readOnlyDiffCache, session.readOnlyDiffCache)
     }
 }
 
@@ -87,7 +90,11 @@ extension StashDetailView {
             expandedPaths: Bindable(stashes).expandedPaths,
             inset: CommitDetailView.contentInset,
             loadDiff: { stashes.loadDiff($0) },
-            drag: { dragProvider($0, in: stash) }
+            drag: { dragProvider($0, in: stash) },
+            scrollIdentity: stash.selectionID,
+            onPriorityChange: { visible, overscan in
+                stashes.updateDiffPriority(visible: visible, overscan: overscan)
+            }
         ) {
             header(stash, commit: commit)
         } menu: { files in

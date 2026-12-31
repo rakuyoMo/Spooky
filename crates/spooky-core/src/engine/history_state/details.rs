@@ -1,6 +1,6 @@
 //! 提交变更集加载、后台静默对比合并、单文件补丁读取与内存文件搜索过滤。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::git::GitRunner;
@@ -14,10 +14,10 @@ use super::super::history_suggestions::{
 };
 use super::super::settings::EngineSettings;
 use super::{
-    HISTORY_AUTO_EXPAND_KEY, HistoryChangesOutcome, HistoryChangesTicket, HistoryDiffFailOutcome,
-    HistoryDiffOutcome, HistoryDiffTicket, HistoryFileDiffDescriptor, HistoryRefreshDiffTarget,
-    HistoryStateEngine, HistoryStateInner, PreparedHistoryChanges, PreparedHistoryDiff,
-    cancel_tokens, selected_commit_id_locked,
+    ActiveHistoryDiff, HISTORY_AUTO_EXPAND_KEY, HistoryChangesOutcome, HistoryChangesTicket,
+    HistoryDiffFailOutcome, HistoryDiffOutcome, HistoryDiffTicket, HistoryFileDiffDescriptor,
+    HistoryRefreshDiffTarget, HistoryStateEngine, HistoryStateInner, PreparedHistoryChanges,
+    PreparedHistoryDiff, cancel_tokens, selected_commit_id_locked,
 };
 
 impl HistoryStateEngine {
@@ -297,68 +297,76 @@ impl HistoryStateEngine {
         prepared: &PreparedHistoryChanges,
         cancelled: bool,
     ) -> HistoryChangesOutcome {
-        let mut guard = self.inner.lock().expect("history engine lock poisoned");
+        let (cancels, outcome) = {
+            let mut guard = self.inner.lock().expect("history engine lock poisoned");
 
-        if guard
-            .change_cancel
-            .as_ref()
-            .is_some_and(|active| Arc::ptr_eq(active, &ticket.cancel))
-        {
-            guard.change_cancel = None;
-        }
+            if guard
+                .change_cancel
+                .as_ref()
+                .is_some_and(|active| Arc::ptr_eq(active, &ticket.cancel))
+            {
+                guard.change_cancel = None;
+            }
 
-        let still_valid = guard.generation == ticket.generation
-            && guard.change_generation == ticket.change_generation
-            && selected_commit_id_locked(&guard).as_deref() == Some(ticket.commit_id.as_str())
-            && !ticket.cancel.is_cancelled()
-            && !cancelled;
+            let still_valid = guard.generation == ticket.generation
+                && guard.change_generation == ticket.change_generation
+                && selected_commit_id_locked(&guard).as_deref() == Some(ticket.commit_id.as_str())
+                && !ticket.cancel.is_cancelled()
+                && !cancelled;
 
-        if !still_valid {
-            return HistoryChangesOutcome::stale(ticket.refreshing);
-        }
+            if !still_valid {
+                return HistoryChangesOutcome::stale(ticket.refreshing);
+            }
 
-        let files = prepared.files.clone();
+            let files = prepared.files.clone();
 
-        if ticket.refreshing {
-            return merge_changes_locked(&mut guard, files);
-        }
+            if ticket.refreshing {
+                merge_changes_locked(&mut guard, files)
+            } else {
+                guard.changes = files.clone();
+                guard.loaded_changes_id = Some(ticket.commit_id.clone());
+                guard.is_loading_changes = false;
+                guard.has_changes_failure = false;
 
-        guard.changes = files.clone();
-        guard.loaded_changes_id = Some(ticket.commit_id.clone());
-        guard.is_loading_changes = false;
-        guard.has_changes_failure = false;
+                let old_selected_path = guard.selected_path.clone();
+                select_first_page_file_locked(&mut guard);
+                let selected_path_changed = guard.selected_path != old_selected_path;
 
-        let old_selected_path = guard.selected_path.clone();
-        select_first_page_file_locked(&mut guard);
-        let selected_path_changed = guard.selected_path != old_selected_path;
+                let threshold = guard
+                    .persistence
+                    .integer(HISTORY_AUTO_EXPAND_KEY)
+                    .unwrap_or(0);
 
-        let threshold = guard
-            .persistence
-            .integer(HISTORY_AUTO_EXPAND_KEY)
-            .unwrap_or(0);
+                let mut auto_expand_paths = Vec::new();
+                let mut expanded_paths_modified = false;
 
-        let mut auto_expand_paths = Vec::new();
-        let mut expanded_paths_modified = false;
+                if threshold > 0 && (files.len() as i64) <= threshold {
+                    auto_expand_paths = expand_all_locked(&mut guard, true);
+                    expanded_paths_modified = !auto_expand_paths.is_empty();
+                }
 
-        if threshold > 0 && (files.len() as i64) <= threshold {
-            auto_expand_paths = expand_all_locked(&mut guard, true);
-            expanded_paths_modified = !auto_expand_paths.is_empty();
-        }
+                (
+                    Vec::new(),
+                    HistoryChangesOutcome {
+                        applied: true,
+                        refreshing: false,
+                        changes_modified: true,
+                        changes: files,
+                        expanded_paths_modified,
+                        expanded_paths: guard.expanded_paths.iter().cloned().collect(),
+                        selected_path_changed,
+                        selected_path: guard.selected_path.clone(),
+                        diffs_pruned: false,
+                        diff_failures_pruned: false,
+                        auto_expand_paths,
+                        refresh_diff_targets: Vec::new(),
+                    },
+                )
+            }
+        };
 
-        HistoryChangesOutcome {
-            applied: true,
-            refreshing: false,
-            changes_modified: true,
-            changes: files,
-            expanded_paths_modified,
-            expanded_paths: guard.expanded_paths.iter().cloned().collect(),
-            selected_path_changed,
-            selected_path: guard.selected_path.clone(),
-            diffs_pruned: false,
-            diff_failures_pruned: false,
-            auto_expand_paths,
-            refresh_diff_targets: Vec::new(),
-        }
+        cancel_tokens(cancels);
+        outcome
     }
 
     /// 在主线程同步处理变更集读取失败或取消；返回是否应向界面报告错误。
@@ -443,7 +451,7 @@ impl HistoryStateEngine {
             let cancels: Vec<Arc<CancelToken>> = guard
                 .diff_cancels
                 .drain()
-                .map(|(_, cancel)| cancel)
+                .map(|(_, entry)| entry.cancel)
                 .collect();
             guard.loading_paths.clear();
             guard.diffs.clear();
@@ -464,7 +472,8 @@ impl HistoryStateEngine {
         reload_paths
     }
 
-    /// 同步申请单文件补丁加载票据；正在加载或非刷新且已有缓存时返回 `None`。
+    /// 同步申请单文件补丁加载票据；普通首次读取已有缓存或已在加载时返回 `None`，
+    /// 大 Diff 放行或后台刷新支持通过 `request_id` 原子替换在途旧票据。
     pub fn prepare_load_diff(
         &self,
         path: &str,
@@ -474,11 +483,11 @@ impl HistoryStateEngine {
         let (old_cancel, ticket) = {
             let mut guard = self.inner.lock().expect("history engine lock poisoned");
 
-            if guard.loading_paths.contains(path) {
+            if !show_large && !refreshing && guard.diffs.contains_key(path) {
                 return None;
             }
 
-            if !show_large && !refreshing && guard.diffs.contains_key(path) {
+            if !show_large && !refreshing && guard.loading_paths.contains(path) {
                 return None;
             }
 
@@ -491,11 +500,22 @@ impl HistoryStateEngine {
             }
 
             let settings = EngineSettings::load(guard.persistence.as_ref());
-            let old_cancel = guard.diff_cancels.remove(path);
+            guard.diff_request_seq = guard.diff_request_seq.saturating_add(1);
+            let request_id = guard.diff_request_seq;
             let cancel = Arc::new(CancelToken::new());
-            guard
+            let old_cancel = guard
                 .diff_cancels
-                .insert(path.to_owned(), Arc::clone(&cancel));
+                .insert(
+                    path.to_owned(),
+                    ActiveHistoryDiff {
+                        request_id,
+                        cancel: Arc::clone(&cancel),
+                        file: file.clone(),
+                        show_large,
+                        refreshing,
+                    },
+                )
+                .map(|prev| prev.cancel);
 
             let diff_options = DiffOptions {
                 context_lines: i32::try_from(settings.diff_options.context_lines)
@@ -508,6 +528,7 @@ impl HistoryStateEngine {
                 generation: guard.generation,
                 change_generation: guard.change_generation,
                 diff_generation: guard.diff_generation,
+                request_id,
                 commit_id,
                 file,
                 merge_mode: settings.default_merge_diff_mode,
@@ -555,7 +576,7 @@ impl HistoryStateEngine {
         Ok(PreparedHistoryDiff { diff })
     }
 
-    /// 在主线程同步提交单文件补丁读取结果：逐字节比对既有补丁，无变化时不触发改写。
+    /// 在主线程同步提交单文件补丁读取结果：受代次与 `request_id` 保护，逐字节比对既有补丁，无变化时不触发改写。
     pub fn commit_diff_read(
         &self,
         ticket: &HistoryDiffTicket,
@@ -564,26 +585,42 @@ impl HistoryStateEngine {
     ) -> HistoryDiffOutcome {
         let mut guard = self.inner.lock().expect("history engine lock poisoned");
 
-        if guard
+        let is_current_request = guard
             .diff_cancels
             .get(&ticket.file.path)
-            .is_some_and(|active| Arc::ptr_eq(active, &ticket.cancel))
-        {
-            guard.diff_cancels.remove(&ticket.file.path);
+            .is_some_and(|active| {
+                active.request_id == ticket.request_id
+                    && Arc::ptr_eq(&active.cancel, &ticket.cancel)
+            });
+
+        if !is_current_request {
+            return HistoryDiffOutcome::stale(ticket.refreshing);
         }
 
-        let still_valid = guard.generation == ticket.generation
+        guard.diff_cancels.remove(&ticket.file.path);
+
+        let same_target = guard.generation == ticket.generation
             && guard.change_generation == ticket.change_generation
             && guard.diff_generation == ticket.diff_generation
-            && selected_commit_id_locked(&guard).as_deref() == Some(ticket.commit_id.as_str())
-            && !ticket.cancel.is_cancelled()
-            && !cancelled;
+            && selected_commit_id_locked(&guard).as_deref() == Some(ticket.commit_id.as_str());
 
-        if !still_valid {
+        if !same_target {
             return HistoryDiffOutcome::stale(ticket.refreshing);
         }
 
         let loading_removed = guard.loading_paths.remove(&ticket.file.path);
+
+        if ticket.cancel.is_cancelled() || cancelled {
+            return HistoryDiffOutcome {
+                applied: false,
+                refreshing: ticket.refreshing,
+                diff_modified: false,
+                diff: None,
+                failure_cleared: false,
+                loading_removed,
+            };
+        }
+
         let diff = prepared.diff.clone();
         let diff_modified = guard.diffs.get(&ticket.file.path) != Some(&diff);
 
@@ -611,12 +648,15 @@ impl HistoryStateEngine {
     ) -> HistoryDiffFailOutcome {
         let mut guard = self.inner.lock().expect("history engine lock poisoned");
 
-        let was_active = guard
+        let is_current_request = guard
             .diff_cancels
             .get(&ticket.file.path)
-            .is_some_and(|active| Arc::ptr_eq(active, &ticket.cancel));
+            .is_some_and(|active| {
+                active.request_id == ticket.request_id
+                    && Arc::ptr_eq(&active.cancel, &ticket.cancel)
+            });
 
-        if was_active {
+        if is_current_request {
             guard.diff_cancels.remove(&ticket.file.path);
         }
 
@@ -625,7 +665,7 @@ impl HistoryStateEngine {
             && guard.diff_generation == ticket.diff_generation
             && selected_commit_id_locked(&guard).as_deref() == Some(ticket.commit_id.as_str());
 
-        if !same_target || !was_active {
+        if !same_target || !is_current_request {
             return HistoryDiffFailOutcome {
                 applied: false,
                 should_report: false,
@@ -633,11 +673,7 @@ impl HistoryStateEngine {
             };
         }
 
-        let loading_removed = if ticket.refreshing {
-            false
-        } else {
-            guard.loading_paths.remove(&ticket.file.path)
-        };
+        let loading_removed = guard.loading_paths.remove(&ticket.file.path);
 
         if cancelled || ticket.cancel.is_cancelled() {
             return HistoryDiffFailOutcome {
@@ -704,7 +740,7 @@ pub(super) fn clear_commit_details_locked(guard: &mut HistoryStateInner) -> Vec<
     let mut cancels: Vec<Arc<CancelToken>> = guard
         .diff_cancels
         .drain()
-        .map(|(_, cancel)| cancel)
+        .map(|(_, entry)| entry.cancel)
         .collect();
 
     if let Some(cancel) = guard.change_cancel.take() {
@@ -724,89 +760,129 @@ pub(super) fn clear_commit_details_locked(guard: &mut HistoryStateInner) -> Vec<
     cancels
 }
 
-/// 将后台重读的变更集并入已有状态：仅当实际存在差异时才标记对应字段变更，避免多余 UI 通知。
+/// 将后台重读的变更集并入已有状态：仅当实际存在差异时才标记对应字段变更，
+/// 并保留文件元信息未变的前景在途补丁读取，仅对已缓存、空闲或元信息变更的目标发射后台重刷。
 fn merge_changes_locked(
     guard: &mut HistoryStateInner,
     files: Vec<CommitFileChange>,
-) -> HistoryChangesOutcome {
+) -> (Vec<Arc<CancelToken>>, HistoryChangesOutcome) {
     let changes_modified = files != guard.changes;
 
     if changes_modified {
         guard.changes = files;
     }
 
-    let paths: HashSet<String> = guard.changes.iter().map(|file| file.path.clone()).collect();
+    let file_by_path: HashMap<String, CommitFileChange> = guard
+        .changes
+        .iter()
+        .map(|file| (file.path.clone(), file.clone()))
+        .collect();
 
-    let expanded_paths_modified = !guard.expanded_paths.is_subset(&paths);
+    let expanded_paths_modified = guard
+        .expanded_paths
+        .iter()
+        .any(|path| !file_by_path.contains_key(path));
 
     if expanded_paths_modified {
-        guard.expanded_paths.retain(|path| paths.contains(path));
+        guard
+            .expanded_paths
+            .retain(|path| file_by_path.contains_key(path));
     }
 
     let mut selected_path_changed = false;
 
     if let Some(selected) = &guard.selected_path
-        && !paths.contains(selected)
+        && !file_by_path.contains_key(selected)
     {
         guard.selected_path = None;
         selected_path_changed = true;
     }
 
     let old_diffs_len = guard.diffs.len();
-    guard.diffs.retain(|path, _| paths.contains(path));
+    guard
+        .diffs
+        .retain(|path, _| file_by_path.contains_key(path));
     let diffs_pruned = guard.diffs.len() != old_diffs_len;
 
     let old_failures_len = guard.diff_failure_paths.len();
-    guard.diff_failure_paths.retain(|path| paths.contains(path));
+    guard
+        .diff_failure_paths
+        .retain(|path| file_by_path.contains_key(path));
     let diff_failures_pruned = guard.diff_failure_paths.len() != old_failures_len;
+
+    let mut pruned_cancels = Vec::new();
+    guard.diff_cancels.retain(|path, entry| {
+        if file_by_path.contains_key(path) {
+            true
+        } else {
+            pruned_cancels.push(Arc::clone(&entry.cancel));
+            false
+        }
+    });
+    guard
+        .loading_paths
+        .retain(|path| file_by_path.contains_key(path));
 
     let mut refresh_targets: Vec<HistoryRefreshDiffTarget> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
 
-    for path in &guard.expanded_paths {
-        if seen.insert(path.clone()) {
-            let show_large = guard
-                .diffs
-                .get(path)
-                .is_some_and(|diff| diff.parsed_diff.is_some());
-            refresh_targets.push(HistoryRefreshDiffTarget {
-                path: path.clone(),
-                show_large,
-            });
+    let mut consider_path = |path: &String| {
+        if !seen.insert(path.clone()) {
+            return;
         }
-    }
 
-    if let Some(selected) = &guard.selected_path
-        && seen.insert(selected.clone())
-    {
+        let current_file = file_by_path.get(path);
+        let active = guard.diff_cancels.get(path);
+
+        // 前景读取（首次加载或主动放行大 Diff）仍在途且文件元信息未变时保留原任务不打断。
+        if let Some(active) = active
+            && !active.refreshing
+            && current_file == Some(&active.file)
+        {
+            return;
+        }
+
         let show_large = guard
             .diffs
-            .get(selected)
-            .is_some_and(|diff| diff.parsed_diff.is_some());
+            .get(path)
+            .is_some_and(|diff| diff.parsed_diff.is_some())
+            || active.is_some_and(|entry| entry.show_large);
+
         refresh_targets.push(HistoryRefreshDiffTarget {
-            path: selected.clone(),
+            path: path.clone(),
             show_large,
         });
+    };
+
+    for path in &guard.expanded_paths {
+        consider_path(path);
     }
 
-    HistoryChangesOutcome {
-        applied: true,
-        refreshing: true,
-        changes_modified,
-        changes: if changes_modified {
-            guard.changes.clone()
-        } else {
-            Vec::new()
-        },
-        expanded_paths_modified,
-        expanded_paths: guard.expanded_paths.iter().cloned().collect(),
-        selected_path_changed,
-        selected_path: guard.selected_path.clone(),
-        diffs_pruned,
-        diff_failures_pruned,
-        auto_expand_paths: Vec::new(),
-        refresh_diff_targets: refresh_targets,
+    if let Some(selected) = &guard.selected_path {
+        consider_path(selected);
     }
+
+    (
+        pruned_cancels,
+        HistoryChangesOutcome {
+            applied: true,
+            refreshing: true,
+            changes_modified,
+            changes: if changes_modified {
+                guard.changes.clone()
+            } else {
+                Vec::new()
+            },
+            expanded_paths_modified,
+            expanded_paths: guard.expanded_paths.iter().cloned().collect(),
+            selected_path_changed,
+            selected_path: guard.selected_path.clone(),
+            diffs_pruned,
+            diff_failures_pruned,
+            auto_expand_paths: Vec::new(),
+            refresh_diff_targets: refresh_targets,
+        },
+    )
 }
 
 /// 按变更集内存筛选规则返回可见文件列表。

@@ -12,7 +12,7 @@ use crate::configuration::records::{
 };
 use crate::files::{PathInspection, RepositoryFiles};
 use crate::foundation::crypto::sha256;
-use crate::git::{GitExecutionOptions, GitRunner};
+use crate::git::{GitExecutionOptions, GitRunner, is_full_object_id};
 use crate::process::platform::resolve_executable_in_dirs;
 use crate::process::{
     DEFAULT_CANCELLATION_GRACE_MS, DEFAULT_STDERR_LIMIT, DEFAULT_STDOUT_LIMIT, EnvOverride,
@@ -24,7 +24,6 @@ use crate::runtime::CancelToken;
 use super::WorkingCopyError;
 use super::WorkingCopyServiceError;
 use super::file_ops::join_repository_path;
-use super::is_valid_object_id;
 use super::progress::{
     OPERATION_STATE_FILES, OperationProgress, RepositoryOperationState, state_files,
 };
@@ -930,13 +929,13 @@ fn classify_image_bytes(data: Vec<u8>) -> ImageSideSource {
     }
 }
 
-/// 校验对象哈希并通过 `immutable_run` 读取对象库内容。
+/// 校验完整对象哈希并通过 `immutable_run` 读取对象库内容。
 async fn read_blob(
     runner: &GitRunner,
     object_id: &str,
     cancel: CancelToken,
 ) -> Result<Vec<u8>, WorkingCopyServiceError> {
-    if !is_valid_object_id(object_id) {
+    if !is_full_object_id(object_id) {
         return Err(WorkingCopyServiceError::InvalidQuery);
     }
 
