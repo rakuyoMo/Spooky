@@ -10,6 +10,15 @@ import SpookyServices
 @MainActor
 @Observable
 final class RepositoryStashState {
+    /// 在途单文件补丁任务的调度令牌与放行意图，用于同路径去重与收尾身份校验。
+    struct ActiveDiffTask: Equatable {
+        /// 调度器分配的单调派发令牌。
+        let token: UInt64
+
+        /// 本次在途任务是否已放行大 Diff。
+        let showLarge: Bool
+    }
+
     /// 底层无头储藏状态机。
     @ObservationIgnored
     let core: HeadlessStashStateEngine
@@ -64,6 +73,12 @@ final class RepositoryStashState {
             if !isSyncingFromEngine {
                 core.setExpandedPaths(expandedPaths)
             }
+
+            let collapsed = oldValue.subtracting(expandedPaths)
+
+            if !collapsed.isEmpty {
+                diffScheduler.cancelPending(collapsed)
+            }
         }
     }
 
@@ -78,13 +93,13 @@ final class RepositoryStashState {
     }
 
     /// 已读取的文件补丁，按路径保存。
-    private(set) var diffs: [String: CommitDiff] = [:]
+    var diffs: [String: CommitDiff] = [:]
 
     /// 读取补丁的失败，按路径保存。
-    private(set) var diffFailures: [String: CoreFailure] = [:]
+    var diffFailures: [String: CoreFailure] = [:]
 
     /// 正在读取补丁的路径，避免重复请求。
-    private var loadingPaths = Set<String>()
+    var loadingPaths = Set<String>()
 
     /// 当前仓库的执行器。
     private(set) var runner: GitRunner? = nil
@@ -96,7 +111,15 @@ final class RepositoryStashState {
     private var changeTask: Task<Void, Never>? = nil
 
     /// 各文件的补丁读取任务。
-    private var diffTasks: [String: Task<Void, Never>] = [:]
+    var diffTasks: [String: Task<Void, Never>] = [:]
+
+    /// 各文件在途任务的调度令牌与放行意图，防止重复放行或已取消旧任务误删新任务。
+    @ObservationIgnored
+    var activeDiffTasks: [String: ActiveDiffTask] = [:]
+
+    /// 储藏变更集单文件补丁的视口优先有界并发调度器（内聚大 Diff 放行载荷与合并策略）。
+    @ObservationIgnored
+    let diffScheduler = ChangesetDiffScheduler<Bool>(merge: { $0 || $1 })
 
     /// 列表的读取记进的 Activity 列表，由会话设成它自己的列表。
     @ObservationIgnored
@@ -125,6 +148,10 @@ final class RepositoryStashState {
     init(core: HeadlessStashStateEngine = HeadlessStashStateEngine()) {
         self.core = core
         core.setPersistence(persistence)
+
+        diffScheduler.onLaunch = { [weak self] path, showLarge, token in
+            self?.startScheduledDiff(path: path, showLarge: showLarge, token: token) ?? false
+        }
     }
 
     /// 列表重读后的选择：按哈希差分对齐前后仍保留的记录以迁移序号；所选项都被删掉时选原位置上的那一项；原来没有选中时选第一个。
@@ -169,6 +196,7 @@ final class RepositoryStashState {
 
     /// 写入前取消读取，避免旧列表或补丁在写入后覆盖新快照。
     func suspend() {
+        diffScheduler.reset(preservingPriority: true)
         core.suspend()
         listTask?.cancel()
         listTask = nil
@@ -180,6 +208,7 @@ final class RepositoryStashState {
         }
 
         diffTasks = [:]
+        activeDiffTasks = [:]
         loadingPaths = []
         isLoading = false
         isLoadingChanges = false
@@ -188,6 +217,7 @@ final class RepositoryStashState {
     /// 关闭仓库时清除全部快照和选区。
     func close() {
         suspend()
+        diffScheduler.reset()
         core.close()
         runner = nil
         entries = []
@@ -211,6 +241,7 @@ final class RepositoryStashState {
 extension RepositoryStashState {
     /// 单选变化后丢弃上一储藏的补丁，重新读取储藏提交的元信息与变更文件。
     func loadChanges() {
+        diffScheduler.reset()
         changeTask?.cancel()
         changeTask = nil
 
@@ -219,6 +250,7 @@ extension RepositoryStashState {
         }
 
         diffTasks = [:]
+        activeDiffTasks = [:]
         commit = nil
         changes = []
         changesFailure = nil
@@ -238,56 +270,8 @@ extension RepositoryStashState {
         }
     }
 
-    /// 展开时才读取文件补丁；放行大 Diff 只影响当前储藏的当前文件。
-    func loadDiff(_ path: String, showLarge: Bool = false) {
-        guard let runner, let ticket = core.beginLoadDiff(path: path, showLarge: showLarge) else {
-            return
-        }
-
-        loadingPaths.insert(path)
-        diffFailures[path] = nil
-
-        diffTasks[path] = Task { [weak self] in
-            await self?.performLoadDiff(path: path, runner: runner, ticket: ticket)
-        }
-    }
-
-    /// 上下文行数或忽略空白改变后丢弃已读的补丁，重新读取展开的文件。
-    func reloadDiffs() {
-        for task in diffTasks.values {
-            task.cancel()
-        }
-
-        diffTasks = [:]
-        loadingPaths = []
-        diffs = [:]
-        diffFailures = [:]
-
-        for path in core.reloadDiffs() {
-            loadDiff(path)
-        }
-    }
-
-    /// 所选储藏里一个文件的纯值补丁描述符，不含平台视图类型；没有选中储藏或文件不在变更里时为空。
-    func diffDescriptor(path: String) -> CommitFileDiffDescriptor? {
-        core.diffDescriptor(path: path)
-    }
-
-    /// 全部展开或收起；补丁仍逐文件按需读取。
-    func expandAll(_ expanded: Bool) {
-        let outcome = core.expandAll(expanded)
-
-        withEngineSync {
-            expandedPaths = outcome.expandedPaths
-        }
-
-        for path in outcome.pathsToLoad {
-            loadDiff(path)
-        }
-    }
-
     /// 在抑制 `didSet` 回写的上下文中同步引擎状态。
-    private func withEngineSync(_ action: () -> Void) {
+    func withEngineSync(_ action: () -> Void) {
         isSyncingFromEngine = true
         defer { isSyncingFromEngine = false }
         action()
@@ -395,10 +379,7 @@ extension RepositoryStashState {
 
             if !outcome.autoExpandPaths.isEmpty {
                 withEngineSync { expandedPaths = outcome.expandedPaths }
-
-                for path in outcome.autoExpandPaths {
-                    loadDiff(path)
-                }
+                enqueueDiffBatch(outcome.autoExpandPaths)
             }
         } catch {
             let cancelled = Task.isCancelled
@@ -425,64 +406,6 @@ extension RepositoryStashState {
 
         isLoadingChanges = false
         changeTask = nil
-    }
-
-    /// 异步执行单文件储藏补丁读取并同步展示字段。
-    private func performLoadDiff(
-        path: String,
-        runner: GitRunner,
-        ticket: HeadlessStashDiffTicket
-    ) async {
-        let core = core
-
-        do {
-            let prepared = try await runner.withHistoryFFI { ffiRunner, token in
-                try await core.prepareDiffRead(
-                    runner: ffiRunner,
-                    ticket: ticket,
-                    cancelToken: token
-                )
-            }
-
-            guard !Task.isCancelled else {
-                _ = core.failDiffRead(ticket: ticket)
-                return
-            }
-
-            let outcome = try core.commitDiffRead(
-                ticket: ticket,
-                prepared: prepared,
-                cancelled: false
-            )
-
-            guard outcome.applied else {
-                return
-            }
-
-            if let diff = outcome.diff {
-                diffs[path] = diff
-            }
-        } catch {
-            let stillValid = core.failDiffRead(ticket: ticket)
-
-            guard
-                stillValid,
-                core.isGenerationCurrent(ticket.generation),
-                selectedStash != nil,
-                !Task.isCancelled
-            else { return }
-
-            diffFailures[path] = CoreFailure(error: error, opening: false, location: runner.location)
-        }
-
-        guard
-            core.isGenerationCurrent(ticket.generation),
-            selectedStash != nil,
-            !Task.isCancelled
-        else { return }
-
-        loadingPaths.remove(path)
-        diffTasks[path] = nil
     }
 }
 

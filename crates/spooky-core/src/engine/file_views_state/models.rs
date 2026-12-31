@@ -481,17 +481,21 @@ pub struct DirectoryFileLoadOutcome {
 
     /// 写入状态机的单文件补丁。
     pub diff: Option<CommitDiffRaw>,
+
+    /// 本次提交结束后是否从 `loading_paths` 移除了该路径。
+    pub loading_removed: bool,
 }
 
 impl DirectoryFileLoadOutcome {
     /// 构造被过期请求拦截的空结果。
-    pub(super) fn stale(path: String, request_id: String) -> Self {
+    pub(super) fn stale(path: String, request_id: String, loading_removed: bool) -> Self {
         Self {
             applied: false,
             path,
             request_id,
             target: None,
             diff: None,
+            loading_removed,
         }
     }
 }

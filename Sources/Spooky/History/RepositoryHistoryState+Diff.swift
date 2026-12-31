@@ -6,6 +6,27 @@ import SpookyServices
 // MARK: - Diff
 
 extension RepositoryHistoryState {
+    /// 排队等待派发的单文件补丁读取参数。
+    struct PendingDiffRequest: Equatable {
+        /// 是否放行超过大 Diff 阈值的文件。
+        let showLarge: Bool
+
+        /// 是否为后台刷新重读（保留旧补丁且不显示加载占位）。
+        let refreshing: Bool
+    }
+
+    /// 在途单文件补丁任务的调度令牌与读取意图，用于同路径去重与收尾身份校验。
+    struct ActiveDiffTask: Equatable {
+        /// 调度器分配的单调派发令牌。
+        let token: UInt64
+
+        /// 本次在途任务是否已放行大 Diff。
+        let showLarge: Bool
+
+        /// 本次在途任务是否为后台刷新重读。
+        let refreshing: Bool
+    }
+
     /// 仅当前变更集的每个文件都展开时成立，忽略残留的其它身份。
     var allItemsExpanded: Bool {
         _ = changes
@@ -93,49 +114,60 @@ extension RepositoryHistoryState {
     ///   - showLarge: 是否放行超过阈值的大 Diff。
     ///   - refreshing: 刷新后重读已显示的补丁：不显示读取中，读到的与现有的相同时不替换，失败时保留现有的补丁。
     func loadDiff(_ path: String, showLarge: Bool = false, refreshing: Bool = false) {
-        guard
-            let runner,
-            let ticket = core.prepareLoadDiff(
-                path: path,
-                showLarge: showLarge,
-                refreshing: refreshing
-            )
-        else { return }
-
-        diffTasks[path]?.cancel()
-
-        if !refreshing {
-            loadingPaths.insert(path)
-
-            if diffFailures[path] != nil {
-                diffFailures[path] = nil
-            }
+        guard runner != nil else {
+            return
         }
 
-        diffTasks[path] = Task { [weak self] in
-            await self?.performLoadDiff(
-                path: path,
-                refreshing: refreshing,
-                runner: runner,
-                ticket: ticket
-            )
+        if !showLarge, !refreshing, diffs[path] != nil {
+            return
         }
+
+        // 同路径的大 Diff 放行前景读取已在途时直接去重，避免连续双击撤销有效传输。
+        if showLarge, !refreshing, let active = activeDiffTasks[path], active.showLarge, !active.refreshing {
+            return
+        }
+
+        if showLarge || refreshing {
+            diffTasks[path]?.cancel()
+            diffTasks.removeValue(forKey: path)
+            activeDiffTasks.removeValue(forKey: path)
+            diffScheduler.cancelInFlight(path)
+        }
+
+        diffScheduler.enqueue(
+            [(path: path, request: PendingDiffRequest(showLarge: showLarge, refreshing: refreshing))],
+            immediate: true
+        )
+    }
+
+    /// 响应变更集滚动容器上报的视口与预载区展开文件，驱动调度器优先派发可见区补丁。
+    ///
+    /// - Parameters:
+    ///   - visible: 当前视口内的展开文件路径。
+    ///   - overscan: 近邻预加载区内的展开文件路径。
+    func updateDiffPriority(visible: [String], overscan: [String]) {
+        diffScheduler.updatePriority(
+            visible: visible,
+            overscan: overscan,
+            fileOrder: pathOrderedChanges.map(\.path)
+        )
     }
 
     /// 上下文行数或忽略空白改变后丢弃已读的补丁，重新读取正在显示的文件。
     func reloadDiffs() {
+        diffScheduler.reset(preservingPriority: true)
+
         for task in diffTasks.values {
             task.cancel()
         }
 
         diffTasks = [:]
+        activeDiffTasks = [:]
         loadingPaths = []
         diffs = [:]
         diffFailures = [:]
 
-        for path in core.reloadDiffs() {
-            loadDiff(path)
-        }
+        enqueueDiffBatch(core.reloadDiffs())
     }
 
     /// 全部展开 / 收起与快捷键共用状态，补丁仍逐文件按需读取。
@@ -146,13 +178,15 @@ extension RepositoryHistoryState {
             expandedPaths = outcome.expandedPaths
         }
 
-        for path in outcome.pathsToLoad {
-            loadDiff(path)
+        if expanded {
+            enqueueDiffBatch(outcome.pathsToLoad)
         }
     }
 
     /// 取消当前提交变更集与各文件补丁的在途读取任务。
     func cancelDetailTasks() {
+        diffScheduler.reset()
+
         changeTask?.cancel()
         changeTask = nil
 
@@ -161,6 +195,52 @@ extension RepositoryHistoryState {
         }
 
         diffTasks = [:]
+        activeDiffTasks = [:]
+    }
+
+    /// 由调度器派发单文件补丁异步读取；跳过或无可执行票据时返回 `false` 立即归还并发槽位。
+    func startScheduledDiff(
+        path: String,
+        request: PendingDiffRequest,
+        token: UInt64
+    ) -> Bool {
+        guard
+            let runner,
+            let ticket = core.prepareLoadDiff(
+                path: path,
+                showLarge: request.showLarge,
+                refreshing: request.refreshing
+            )
+        else {
+            return false
+        }
+
+        diffTasks[path]?.cancel()
+
+        if !request.refreshing {
+            loadingPaths.insert(path)
+
+            if diffFailures[path] != nil {
+                diffFailures[path] = nil
+            }
+        }
+
+        activeDiffTasks[path] = ActiveDiffTask(
+            token: token,
+            showLarge: request.showLarge,
+            refreshing: request.refreshing
+        )
+        diffTasks[path] = Task { [weak self] in
+            await self?.performLoadDiff(
+                path: path,
+                token: token,
+                refreshing: request.refreshing,
+                runner: runner,
+                ticket: ticket
+            )
+        }
+
+        return true
     }
 
     /// 清空变更集、补丁、展开与文件行选区的表现层镜像字段。
@@ -284,7 +364,7 @@ extension RepositoryHistoryState {
             }
         }
 
-        if outcome.diffsPruned || outcome.diffFailuresPruned {
+        if outcome.changesModified || outcome.diffsPruned || outcome.diffFailuresPruned {
             let validPaths = Set(outcome.changes.map(\.path))
 
             if outcome.diffsPruned {
@@ -294,6 +374,10 @@ extension RepositoryHistoryState {
             if outcome.diffFailuresPruned {
                 diffFailures = diffFailures.filter { validPaths.contains($0.key) }
             }
+
+            if outcome.changesModified, !loadingPaths.isEmpty {
+                loadingPaths = loadingPaths.intersection(validPaths)
+            }
         }
 
         changeTask = nil
@@ -302,22 +386,76 @@ extension RepositoryHistoryState {
             loadDiff(selectedPath)
         }
 
-        for path in outcome.autoExpandPaths {
-            loadDiff(path)
+        if !outcome.autoExpandPaths.isEmpty {
+            enqueueDiffBatch(outcome.autoExpandPaths)
         }
 
-        for target in outcome.refreshDiffTargets {
-            loadDiff(target.path, showLarge: target.showLarge, refreshing: true)
+        if !outcome.refreshDiffTargets.isEmpty {
+            enqueueRefreshDiffBatch(outcome.refreshDiffTargets)
         }
     }
 
-    /// 异步执行单文件补丁读取并同步缓存与失败状态。
+    /// 批量将展开路径交由调度器统一按视口优先级排空，避免按字母序抢占并发槽位。
+    private func enqueueDiffBatch(_ paths: [String]) {
+        guard runner != nil, !paths.isEmpty else {
+            return
+        }
+
+        let candidates = paths.filter { diffs[$0] == nil }
+
+        guard !candidates.isEmpty else {
+            return
+        }
+
+        let items = candidates.map {
+            (path: $0, request: PendingDiffRequest(showLarge: false, refreshing: false))
+        }
+        diffScheduler.enqueue(items, immediate: false)
+    }
+
+    /// 后台刷新重读一批已显示文件补丁时，先取消同路径旧任务再交由调度器按视口优先级派发。
+    private func enqueueRefreshDiffBatch(_ targets: [HeadlessHistoryRefreshDiffTarget]) {
+        guard runner != nil, !targets.isEmpty else {
+            return
+        }
+
+        var items: [(path: String, request: PendingDiffRequest)] = []
+        items.reserveCapacity(targets.count)
+
+        for target in targets {
+            diffTasks[target.path]?.cancel()
+            diffTasks.removeValue(forKey: target.path)
+            activeDiffTasks.removeValue(forKey: target.path)
+            diffScheduler.cancelInFlight(target.path)
+
+            items.append(
+                (
+                    path: target.path,
+                    request: PendingDiffRequest(showLarge: target.showLarge, refreshing: true)
+                )
+            )
+        }
+
+        diffScheduler.enqueue(items, immediate: false)
+    }
+
+    /// 异步执行单文件补丁读取并同步缓存与失败状态；退出前同步归还调度槽位以保持 `activeTasks` 连续接力。
     private func performLoadDiff(
         path: String,
+        token: UInt64,
         refreshing: Bool,
         runner: GitRunner,
         ticket: HeadlessHistoryDiffTicket
     ) async {
+        defer {
+            if activeDiffTasks[path]?.token == token {
+                activeDiffTasks.removeValue(forKey: path)
+                diffTasks.removeValue(forKey: path)
+            }
+
+            diffScheduler.finish(path, token: token)
+        }
+
         let core = core
 
         do {
@@ -329,56 +467,90 @@ extension RepositoryHistoryState {
                 )
             }
 
-            guard !Task.isCancelled else {
-                _ = core.failDiffRead(ticket: ticket, cancelled: true)
-                return
-            }
-
-            let outcome = try core.commitDiffRead(
+            try applyPreparedDiffRead(
+                path: path,
+                refreshing: refreshing,
+                runner: runner,
                 ticket: ticket,
-                prepared: prepared,
-                cancelled: false
+                prepared: prepared
             )
-
-            guard outcome.applied else {
-                return
-            }
-
-            if outcome.diffModified, let diff = outcome.diff, diffs[path] != diff {
-                diffs[path] = diff
-            }
-
-            if outcome.failureCleared, diffFailures[path] != nil {
-                diffFailures[path] = nil
-            }
-
-            if outcome.loadingRemoved {
-                loadingPaths.remove(path)
-            }
-
-            diffTasks[path] = nil
         } catch {
-            let cancelled = Task.isCancelled
-                || error is CancellationError
-                || ((error as? GitError)?.isCancelled ?? false)
+            handleDiffFailure(
+                path: path,
+                refreshing: refreshing,
+                runner: runner,
+                ticket: ticket,
+                error: error
+            )
+        }
+    }
 
-            let fail = core.failDiffRead(ticket: ticket, cancelled: cancelled)
+    /// 在 `prepareDiffRead` 返回后同步提交单文件补丁或走取消收尾，确保双侧 `loadingPaths` 同步收敛。
+    func applyPreparedDiffRead(
+        path: String,
+        refreshing: Bool,
+        runner: GitRunner,
+        ticket: HeadlessHistoryDiffTicket,
+        prepared: HeadlessPreparedHistoryDiff
+    ) throws {
+        guard !Task.isCancelled else {
+            handleDiffFailure(
+                path: path,
+                refreshing: refreshing,
+                runner: runner,
+                ticket: ticket,
+                error: CancellationError()
+            )
+            return
+        }
 
-            if fail.loadingRemoved {
-                loadingPaths.remove(path)
-            }
+        let outcome = try core.commitDiffRead(
+            ticket: ticket,
+            prepared: prepared,
+            cancelled: false
+        )
 
-            if fail.applied, fail.shouldReport, !refreshing || diffs[path] == nil {
-                diffFailures[path] = CoreFailure(
-                    error: error,
-                    opening: false,
-                    location: runner.location
-                )
-            }
+        if outcome.loadingRemoved {
+            loadingPaths.remove(path)
+        }
 
-            if fail.applied || !cancelled {
-                diffTasks[path] = nil
-            }
+        guard outcome.applied else {
+            return
+        }
+
+        if outcome.diffModified, let diff = outcome.diff, diffs[path] != diff {
+            diffs[path] = diff
+        }
+
+        if outcome.failureCleared, diffFailures[path] != nil {
+            diffFailures[path] = nil
+        }
+    }
+
+    /// 统一处理单文件补丁读取取消或失败收尾，按无头引擎返回的 `loadingRemoved` 同步移除 `loadingPaths`。
+    private func handleDiffFailure(
+        path: String,
+        refreshing: Bool,
+        runner: GitRunner,
+        ticket: HeadlessHistoryDiffTicket,
+        error: any Error
+    ) {
+        let cancelled = Task.isCancelled
+            || error is CancellationError
+            || ((error as? GitError)?.isCancelled ?? false)
+
+        let fail = core.failDiffRead(ticket: ticket, cancelled: cancelled)
+
+        if fail.loadingRemoved {
+            loadingPaths.remove(path)
+        }
+
+        if fail.applied, fail.shouldReport, !refreshing || diffs[path] == nil {
+            diffFailures[path] = CoreFailure(
+                error: error,
+                opening: false,
+                location: runner.location
+            )
         }
     }
 }

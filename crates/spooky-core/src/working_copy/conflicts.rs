@@ -2,10 +2,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use memchr::memchr;
-
 use crate::files::{FileSnapshotEntry, RepositoryFiles};
-use crate::git::{GitExecutionError, GitRunner};
+use crate::git::{GitExecutionError, GitRunner, is_full_object_id, parse_cat_file_batch_objects};
 use crate::runtime::CancelToken;
 
 use super::commit::{commit_message_text, verify_commit_baseline_locked};
@@ -13,9 +11,7 @@ use super::file_ops::join_repository_path;
 use super::operations::{load_status, stage};
 use super::progress::{RepositoryOperationState, parse_resolve_undo, state_files};
 use super::types::{PATH_INPUT_OPTIONS, path_input};
-use super::{
-    StatusEntry, StatusEntryKind, WorkingCopyError, WorkingCopyServiceError, is_valid_object_id,
-};
+use super::{StatusEntry, StatusEntryKind, WorkingCopyError, WorkingCopyServiceError};
 
 /// 冲突文件可以恢复到的版本；恢复只改工作区，索引中的冲突保持不变。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -57,53 +53,13 @@ pub struct ConflictContents {
 pub fn parse_cat_file_batch(
     output: &[u8],
 ) -> Result<HashMap<String, Vec<u8>>, WorkingCopyServiceError> {
-    let mut objects = HashMap::new();
-    let mut index = 0usize;
+    let objects = parse_cat_file_batch_objects(output)
+        .map_err(|_| WorkingCopyServiceError::MalformedOutput("cat-file".to_owned()))?;
 
-    while index < output.len() {
-        let Some(offset) = memchr(b'\n', &output[index..]) else {
-            return Err(WorkingCopyServiceError::MalformedOutput(
-                "cat-file".to_owned(),
-            ));
-        };
-
-        let newline = index + offset;
-        let header_text = String::from_utf8_lossy(&output[index..newline]);
-        let header: Vec<&str> = header_text
-            .split(' ')
-            .filter(|part| !part.is_empty())
-            .collect();
-
-        index = newline + 1;
-
-        // 子模块等不在本仓库对象库中的对象会报告为 `missing`，这一侧没有可显示内容。
-        if header.len() == 2 && header[1] == "missing" {
-            continue;
-        }
-
-        if header.len() != 3 || !is_valid_object_id(header[0]) {
-            return Err(WorkingCopyServiceError::MalformedOutput(
-                "cat-file".to_owned(),
-            ));
-        }
-
-        let Ok(size) = header[2].parse::<usize>() else {
-            return Err(WorkingCopyServiceError::MalformedOutput(
-                "cat-file".to_owned(),
-            ));
-        };
-
-        if output.len() - index <= size || output[index + size] != b'\n' {
-            return Err(WorkingCopyServiceError::MalformedOutput(
-                "cat-file".to_owned(),
-            ));
-        }
-
-        objects.insert(header[0].to_owned(), output[index..index + size].to_vec());
-        index += size + 1;
-    }
-
-    Ok(objects)
+    Ok(objects
+        .into_iter()
+        .map(|(oid, (_, bytes))| (oid, bytes))
+        .collect())
 }
 
 /// 并发读取冲突文件的索引三方对象与工作区当前文件内容。
@@ -314,6 +270,10 @@ async fn read_blobs(
 ) -> Result<HashMap<String, Vec<u8>>, WorkingCopyServiceError> {
     if hashes.is_empty() {
         return Ok(HashMap::new());
+    }
+
+    if !hashes.iter().all(|hash| is_full_object_id(hash)) {
+        return Err(WorkingCopyServiceError::InvalidQuery);
     }
 
     let mut input = String::new();

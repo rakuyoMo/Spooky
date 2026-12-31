@@ -53,8 +53,8 @@ struct DirectoryInner {
     /// 当前处于视口内的文件路径集合，偏好变化时重读。
     visible_paths: HashSet<String>,
 
-    /// 按文件路径记录的在途读取取消令牌。
-    in_flight_cancels: HashMap<String, Arc<CancelToken>>,
+    /// 按文件路径记录的在途读取取消令牌与是否放行大 Diff 标记。
+    in_flight_cancels: HashMap<String, (Arc<CancelToken>, bool)>,
 
     /// 读取 Diff 选项与大 Diff 阈值的持久化端口。
     persistence: Arc<dyn PersistencePort>,
@@ -357,7 +357,7 @@ impl FileHistoryDirectoryEngine {
         if guard
             .in_flight_cancels
             .get(&ticket.file.path)
-            .is_some_and(|active| Arc::ptr_eq(active, &ticket.cancel))
+            .is_some_and(|(active, _)| Arc::ptr_eq(active, &ticket.cancel))
         {
             guard.in_flight_cancels.remove(&ticket.file.path);
         }
@@ -366,13 +366,16 @@ impl FileHistoryDirectoryEngine {
             && guard.requests.get(&ticket.file.path) == Some(&ticket.request_id);
 
         if ticket.cancel.is_cancelled() || cancelled {
-            if is_current_request {
-                guard.loading_paths.remove(&ticket.file.path);
-            }
+            let loading_removed = if is_current_request {
+                guard.loading_paths.remove(&ticket.file.path)
+            } else {
+                false
+            };
 
             return DirectoryFileLoadOutcome::stale(
                 ticket.file.path.clone(),
                 ticket.request_id.clone(),
+                loading_removed,
             );
         }
 
@@ -380,6 +383,7 @@ impl FileHistoryDirectoryEngine {
             return DirectoryFileLoadOutcome::stale(
                 ticket.file.path.clone(),
                 ticket.request_id.clone(),
+                false,
             );
         }
 
@@ -389,7 +393,7 @@ impl FileHistoryDirectoryEngine {
         guard
             .diffs
             .insert(ticket.file.path.clone(), prepared.diff.clone());
-        guard.loading_paths.remove(&ticket.file.path);
+        let loading_removed = guard.loading_paths.remove(&ticket.file.path);
 
         DirectoryFileLoadOutcome {
             applied: true,
@@ -397,6 +401,7 @@ impl FileHistoryDirectoryEngine {
             request_id: ticket.request_id.clone(),
             target: Some(prepared.target.clone()),
             diff: Some(prepared.diff.clone()),
+            loading_removed,
         }
     }
 
@@ -407,7 +412,7 @@ impl FileHistoryDirectoryEngine {
         if guard
             .in_flight_cancels
             .get(&ticket.file.path)
-            .is_some_and(|active| Arc::ptr_eq(active, &ticket.cancel))
+            .is_some_and(|(active, _)| Arc::ptr_eq(active, &ticket.cancel))
         {
             guard.in_flight_cancels.remove(&ticket.file.path);
         }
@@ -468,7 +473,7 @@ impl FileHistoryDirectoryEngine {
             let cancels: Vec<Arc<CancelToken>> = guard
                 .in_flight_cancels
                 .drain()
-                .map(|(_, cancel)| cancel)
+                .map(|(_, (cancel, _))| cancel)
                 .collect();
 
             guard.requests.clear();
@@ -533,6 +538,17 @@ fn begin_load_locked(
         return (None, None);
     };
 
+    // 同路径已处于大 Diff 放行读取在途且非显式重试时直接去重，避免双击取消有效读取。
+    if show_large
+        && !retry
+        && guard
+            .in_flight_cancels
+            .get(path)
+            .is_some_and(|(_, in_flight_large)| *in_flight_large)
+    {
+        return (None, None);
+    }
+
     let idle_and_unloaded = !guard.diffs.contains_key(path)
         && !guard.in_flight_cancels.contains_key(path)
         && !guard.failed_paths.contains(path);
@@ -541,7 +557,10 @@ fn begin_load_locked(
         return (None, None);
     }
 
-    let old_cancel = guard.in_flight_cancels.remove(path);
+    let old_cancel = guard
+        .in_flight_cancels
+        .remove(path)
+        .map(|(cancel, _)| cancel);
     let request_id = generate_uuid_v4_upper();
     guard.requests.insert(path.to_owned(), request_id.clone());
     guard.loading_paths.insert(path.to_owned());
@@ -564,7 +583,7 @@ fn begin_load_locked(
     let cancel = Arc::new(CancelToken::new());
     guard
         .in_flight_cancels
-        .insert(path.to_owned(), Arc::clone(&cancel));
+        .insert(path.to_owned(), (Arc::clone(&cancel), show_large));
 
     let ticket = DirectoryFileLoadTicket {
         identity: guard.identity.clone(),
@@ -587,7 +606,7 @@ fn reset_locked(guard: &mut DirectoryInner) -> Vec<Arc<CancelToken>> {
     let cancels: Vec<Arc<CancelToken>> = guard
         .in_flight_cancels
         .drain()
-        .map(|(_, cancel)| cancel)
+        .map(|(_, (cancel, _))| cancel)
         .collect();
 
     guard.commit = None;

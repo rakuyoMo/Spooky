@@ -245,6 +245,9 @@ pub struct FfiDirectoryFileLoadOutcome {
 
     /// 已解析的单文件补丁。
     pub diff: Option<FfiCommitDiff>,
+
+    /// 本次提交结束后是否从 `loading_paths` 移除了该路径。
+    pub loading_removed: bool,
 }
 
 impl TryFrom<DirectoryFileLoadOutcome> for FfiDirectoryFileLoadOutcome {
@@ -257,6 +260,7 @@ impl TryFrom<DirectoryFileLoadOutcome> for FfiDirectoryFileLoadOutcome {
             request_id: outcome.request_id,
             target: outcome.target.map(Into::into),
             diff: outcome.diff.map(FfiCommitDiff::try_from).transpose()?,
+            loading_removed: outcome.loading_removed,
         })
     }
 }

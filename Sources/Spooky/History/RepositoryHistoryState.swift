@@ -265,6 +265,12 @@ final class RepositoryHistoryState {
             if !isSyncingFromEngine {
                 core.setExpandedPaths(expandedPaths)
             }
+
+            let collapsed = oldValue.subtracting(expandedPaths)
+
+            if !collapsed.isEmpty {
+                diffScheduler.cancelPending(collapsed)
+            }
         }
     }
 
@@ -314,6 +320,21 @@ final class RepositoryHistoryState {
     /// 各文件独立取消，不重复加载同一路径。
     @ObservationIgnored
     var diffTasks: [String: Task<Void, Never>] = [:]
+
+    /// 各文件在途任务对应的调度令牌与读取意图，避免重复放行或已取消旧任务误删新任务。
+    @ObservationIgnored
+    var activeDiffTasks: [String: ActiveDiffTask] = [:]
+
+    /// 变更集单文件补丁的视口优先有界并发调度器（内聚待排请求载荷与合并策略）。
+    @ObservationIgnored
+    let diffScheduler = ChangesetDiffScheduler<PendingDiffRequest>(
+        merge: { existing, incoming in
+            PendingDiffRequest(
+                showLarge: existing.showLarge || incoming.showLarge,
+                refreshing: existing.refreshing && incoming.refreshing
+            )
+        }
+    )
 
     /// 引用快照与分支状态读完后调用，窗口据此检查自动归档。
     @ObservationIgnored
@@ -400,6 +421,10 @@ final class RepositoryHistoryState {
         self.core = core
         self.suggestions = suggestions
         core.setPersistence(persistence)
+
+        diffScheduler.onLaunch = { [weak self] path, request, token in
+            self?.startScheduledDiff(path: path, request: request, token: token) ?? false
+        }
     }
 
     /// 在抑制 `didSet` 回写的上下文中同步引擎状态。

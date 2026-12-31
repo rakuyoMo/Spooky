@@ -19,6 +19,15 @@ final class RevisionComparisonState {
         let title: String
     }
 
+    /// 在途单文件补丁任务的调度令牌与放行意图，用于同路径去重与收尾身份校验。
+    struct ActiveDiffTask: Equatable {
+        /// 调度器分配的单调派发令牌。
+        let token: UInt64
+
+        /// 本次在途任务是否已放行大 Diff。
+        let showLarge: Bool
+    }
+
     /// 底层无头比较状态机。
     @ObservationIgnored
     let core: HeadlessRevisionComparisonEngine
@@ -38,6 +47,9 @@ final class RevisionComparisonState {
 
     /// 比较的目标。
     private(set) var target: Side? = nil
+
+    /// 单次比较会话的唯一滚动身份，每次重新打开或关闭比较时刷新以驱动视图归零与重报优先级。
+    private(set) var sessionIdentity = UUID()
 
     /// 显示改动；否则显示提交。
     var showsChangeset = false {
@@ -72,11 +84,15 @@ final class RevisionComparisonState {
     /// 展开的文件。
     var expandedPaths = Set<String>() {
         didSet {
-            guard !isSyncingFromEngine else {
-                return
+            if !isSyncingFromEngine {
+                core.setExpandedPaths(expandedPaths)
             }
 
-            core.setExpandedPaths(expandedPaths)
+            let collapsed = oldValue.subtracting(expandedPaths)
+
+            if !collapsed.isEmpty {
+                diffScheduler.cancelPending(collapsed)
+            }
         }
     }
 
@@ -159,18 +175,30 @@ final class RevisionComparisonState {
     }
 
     /// 已读取的文件补丁。
-    private(set) var diffs: [String: CommitDiff] = [:]
+    var diffs: [String: CommitDiff] = [:]
 
     /// 单个文件的读取失败。
-    private(set) var diffFailures: [String: CoreFailure] = [:]
+    var diffFailures: [String: CoreFailure] = [:]
 
     /// 当前仓库的执行器。
     @ObservationIgnored
     private(set) var runner: GitRunner? = nil
 
-    /// 改动与补丁的读取任务，关闭比较时取消。
+    /// 全部改动清单的读取任务，关闭比较时取消。
     @ObservationIgnored
-    private var tasks: [Task<Void, Never>] = []
+    var changeTask: Task<Void, Never>? = nil
+
+    /// 各文件补丁的读取任务，按路径隔离并在关闭或重读时取消。
+    @ObservationIgnored
+    var diffTasks: [String: Task<Void, Never>] = [:]
+
+    /// 各文件在途补丁任务的调度令牌与放行意图，防止重复放行或已取消旧任务误删新任务。
+    @ObservationIgnored
+    var activeDiffTasks: [String: ActiveDiffTask] = [:]
+
+    /// 变更集单文件补丁的视口优先有界并发调度器（内聚大 Diff 放行载荷与合并策略）。
+    @ObservationIgnored
+    let diffScheduler = ChangesetDiffScheduler<Bool>(merge: { $0 || $1 })
 
     /// 提交搜索条件变化后的延迟重读，输入期间合并为一次。
     @ObservationIgnored
@@ -183,6 +211,11 @@ final class RevisionComparisonState {
     /// 正在比较两个版本。
     var isActive: Bool { base != nil && target != nil }
 
+    /// 正在运行的全部读取任务，供测试与退出等待收敛。
+    var activeTasks: [Task<Void, Never>] {
+        [changeTask, searchTask].compactMap { $0 } + commitTasks + Array(diffTasks.values)
+    }
+
     /// 创建独立比较状态桥接，默认读取标准用户偏好。
     convenience init() {
         let defaultPersistence = UserDefaultsPersistence()
@@ -193,6 +226,10 @@ final class RevisionComparisonState {
     init(core: HeadlessRevisionComparisonEngine) {
         self.core = core
         syncSearchAndDisplayFromEngine()
+
+        diffScheduler.onLaunch = { [weak self] path, showLarge, token in
+            self?.startScheduledDiff(path: path, showLarge: showLarge, token: token) ?? false
+        }
     }
 
     /// 比较两个已解析的提交，读取第一页提交与全部改动。
@@ -211,11 +248,17 @@ final class RevisionComparisonState {
 
     /// 结束比较并取消全部读取，重置全部搜索状态与未过滤提交缓存。
     func close() {
-        for task in tasks {
+        diffScheduler.reset()
+        sessionIdentity = UUID()
+        changeTask?.cancel()
+        changeTask = nil
+
+        for task in diffTasks.values {
             task.cancel()
         }
 
-        tasks = []
+        diffTasks = [:]
+        activeDiffTasks = [:]
 
         for task in commitTasks {
             task.cancel()
@@ -267,47 +310,11 @@ final class RevisionComparisonState {
 
         commitTasks.append(task)
     }
-
-    /// 展开文件时才读取它的补丁；放行大 Diff 只影响这个文件。
-    func loadDiff(_ path: String, showLarge: Bool = false) {
-        guard let runner, let ticket = core.prepareLoadDiff(path: path, showLarge: showLarge) else {
-            return
-        }
-
-        diffFailures[path] = nil
-
-        track { [weak self] in
-            await self?.performLoadDiff(path: path, runner: runner, ticket: ticket)
-        }
-    }
 }
 
 // MARK: - Actions
 
 extension RevisionComparisonState {
-    /// 上下文行数或忽略空白改变后丢弃已读的补丁，重新读取展开的文件。
-    func reloadDiffs() {
-        diffs = [:]
-        diffFailures = [:]
-
-        for path in core.reloadDiffs() {
-            loadDiff(path)
-        }
-    }
-
-    /// 全部展开时逐个读取可见文件补丁，全部收起不丢弃已读的补丁；文件搜索生效时仅操作当前可见文件。
-    func expandAll(_ expanded: Bool) {
-        let pathsToLoad = core.expandAll(expanded)
-
-        withEngineSync {
-            expandedPaths = core.expandedPaths
-        }
-
-        for path in pathsToLoad {
-            loadDiff(path)
-        }
-    }
-
     /// 一个文件的纯值补丁描述符，不含平台视图类型。
     func diffDescriptor(path: String) -> CommitFileDiffDescriptor? {
         guard
@@ -380,7 +387,7 @@ extension RevisionComparisonState {
     }
 
     /// 在抑制 `didSet` 回写的上下文中同步引擎状态。
-    private func withEngineSync(_ action: () -> Void) {
+    func withEngineSync(_ action: () -> Void) {
         isSyncingFromEngine = true
         defer { isSyncingFromEngine = false }
         action()
@@ -451,65 +458,16 @@ extension RevisionComparisonState {
         }
     }
 
-    /// 异步执行单文件补丁读取并同步状态。
-    private func performLoadDiff(
-        path: String,
-        runner: GitRunner,
-        ticket: HeadlessComparisonDiffTicket
-    ) async {
-        let core = core
-
-        do {
-            let prepared = try await runner.withHistoryFFI { ffiRunner, token in
-                try await core.prepareDiffRead(
-                    runner: ffiRunner,
-                    ticket: ticket,
-                    cancelToken: token
-                )
-            }
-
-            guard !Task.isCancelled else {
-                _ = core.failDiffRead(ticket: ticket)
-                return
-            }
-
-            let diff = try core.commitDiffRead(
-                ticket: ticket,
-                prepared: prepared,
-                cancelled: false
-            )
-
-            if let diff {
-                diffs[path] = diff
-            }
-        } catch {
-            let shouldReport = core.failDiffRead(ticket: ticket)
-
-            if shouldReport {
-                let cancelled = Task.isCancelled
-                    || error is CancellationError
-                    || ((error as? GitError)?.isCancelled ?? false)
-
-                if !cancelled {
-                    diffFailures[path] = CoreFailure(
-                        error: error,
-                        opening: false,
-                        location: runner.location
-                    )
-                }
-            }
-        }
-    }
-
     /// 读取全部改动；文件数不超过自动展开阈值时全部展开。
     private func loadChanges() {
         guard let runner, let ticket = core.prepareLoadChanges() else {
             return
         }
 
+        changeTask?.cancel()
         isLoadingChanges = true
 
-        track { [weak self] in
+        changeTask = Task { [weak self] in
             await self?.performLoadChanges(runner: runner, ticket: ticket)
         }
     }
@@ -547,15 +505,14 @@ extension RevisionComparisonState {
 
             changes = outcome.changes
             isLoadingChanges = false
+            changeTask = nil
 
             if !outcome.autoExpandPaths.isEmpty {
                 withEngineSync {
                     expandedPaths = outcome.expandedPaths
                 }
 
-                for path in outcome.autoExpandPaths {
-                    loadDiff(path)
-                }
+                enqueueDiffBatch(outcome.autoExpandPaths)
             }
         } catch {
             let shouldReport = core.failChangesRead(ticket: ticket)
@@ -574,12 +531,8 @@ extension RevisionComparisonState {
                 }
 
                 isLoadingChanges = false
+                changeTask = nil
             }
         }
-    }
-
-    /// 登记改动与补丁读取任务，关闭比较时一起取消。
-    private func track(_ operation: @escaping @MainActor () async -> Void) {
-        tasks.append(Task { await operation() })
     }
 }

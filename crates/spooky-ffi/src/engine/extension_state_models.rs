@@ -9,9 +9,10 @@ use spooky_core::engine::extension_states::{
     PreparedNestedRepositoryRefresh, PreparedReflogPage, PreparedStashChanges, PreparedStashDiff,
     PreparedStashRefresh, PreparedSubmoduleRefresh, PreparedWorktreeRefresh, ReflogPageOutcome,
     ReflogPageTicket, ReflogStateSnapshot, StashChangesOutcome, StashChangesTicket,
-    StashDiffOutcome, StashDiffTicket, StashRefreshOutcome, StashRefreshTicket, StashSelectionId,
-    StashStateSnapshot, SubmoduleRefreshOutcome, SubmoduleRefreshTicket, SubmoduleStateSnapshot,
-    WorktreeRefreshOutcome, WorktreeRefreshTicket, WorktreeStateSnapshot,
+    StashDiffFailOutcome, StashDiffOutcome, StashDiffTicket, StashRefreshOutcome,
+    StashRefreshTicket, StashSelectionId, StashStateSnapshot, SubmoduleRefreshOutcome,
+    SubmoduleRefreshTicket, SubmoduleStateSnapshot, WorktreeRefreshOutcome, WorktreeRefreshTicket,
+    WorktreeStateSnapshot,
 };
 
 use crate::history::{FfiCommitDiff, FfiHistoryError, FfiReflogPage};
@@ -195,6 +196,9 @@ pub struct FfiStashDiffOutcome {
 
     /// 读取到的补丁内容。
     pub diff: Option<FfiCommitDiff>,
+
+    /// 本次读取结束后是否从 `loading_paths` 移除了该路径。
+    pub loading_removed: bool,
 }
 
 impl TryFrom<StashDiffOutcome> for FfiStashDiffOutcome {
@@ -205,7 +209,27 @@ impl TryFrom<StashDiffOutcome> for FfiStashDiffOutcome {
             applied: value.applied,
             path: value.path,
             diff: value.diff.map(FfiCommitDiff::try_from).transpose()?,
+            loading_removed: value.loading_removed,
         })
+    }
+}
+
+/// 储藏单文件补丁读取失败或取消提交结果的 FFI 表示。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct FfiStashDiffFailOutcome {
+    /// 是否从 `loading_paths` 移除了该路径。
+    pub loading_removed: bool,
+
+    /// 是否应向界面报告错误。
+    pub should_report: bool,
+}
+
+impl From<StashDiffFailOutcome> for FfiStashDiffFailOutcome {
+    fn from(value: StashDiffFailOutcome) -> Self {
+        Self {
+            loading_removed: value.loading_removed,
+            should_report: value.should_report,
+        }
     }
 }
 

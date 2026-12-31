@@ -585,20 +585,115 @@ public struct CommitDiff: Sendable, Equatable {
     /// 忽略空白后没有剩下任何改动；变更集列出的文件一定有差异，空补丁只能来自空白。
     public let onlyWhitespaceChanges: Bool
 
+    /// 补丁内容的 O(1) SHA-256 摘要，供只读 Diff 视图缓存键比较与哈希复用。
+    public let contentDigest: Data
+
     /// 组合读取出的原始字段，供调用方发布快照。
-    package init(byteCount: Int, diff: RepositoryDiff?, onlyWhitespaceChanges: Bool) {
+    package init(
+        byteCount: Int,
+        diff: RepositoryDiff?,
+        onlyWhitespaceChanges: Bool,
+        contentDigest: Data? = nil
+    ) {
         self.byteCount = byteCount
         self.diff = diff
         self.onlyWhitespaceChanges = onlyWhitespaceChanges
+        self.contentDigest = contentDigest ?? Self.digest(
+            byteCount: byteCount,
+            diff: diff,
+            onlyWhitespaceChanges: onlyWhitespaceChanges
+        )
     }
 
-    /// 从 Rust FFI 提交补丁与平面解析缓冲区构造领域模型。
+    /// 从 Rust FFI 提交补丁与平面解析缓冲区构造领域模型，并对原始补丁字节一次性计算 SHA-256 摘要。
     package init(ffi: FfiCommitDiff) {
-        self.init(
-            byteCount: Int(ffi.byteCount),
-            diff: ffi.parsedDiff.map { RepositoryDiff(patch: ffi.patch, parsed: $0) },
-            onlyWhitespaceChanges: ffi.onlyWhitespaceChanges
+        let byteCount = Int(ffi.byteCount)
+        let digest = Self.digest(
+            byteCount: byteCount,
+            onlyWhitespaceChanges: ffi.onlyWhitespaceChanges,
+            hasDiff: ffi.parsedDiff != nil,
+            patch: ffi.patch
         )
+
+        self.init(
+            byteCount: byteCount,
+            diff: ffi.parsedDiff.map { RepositoryDiff(patch: ffi.patch, parsed: $0) },
+            onlyWhitespaceChanges: ffi.onlyWhitespaceChanges,
+            contentDigest: digest
+        )
+    }
+}
+
+extension CommitDiff {
+    /// 基于原始补丁字节与状态标记计算稳定 SHA-256 摘要。
+    private static func digest(
+        byteCount: Int,
+        onlyWhitespaceChanges: Bool,
+        hasDiff: Bool,
+        patch: Data
+    ) -> Data {
+        let flags = Data([(onlyWhitespaceChanges ? 1 : 0) | (hasDiff ? 2 : 0)])
+
+        return foundationSha256Chunks(chunks: [
+            Data("commit-diff-patch-v1\0".utf8),
+            littleEndianBytes(byteCount),
+            flags,
+            patch,
+        ])
+    }
+
+    /// 基于已解析的文件头与差异块原文字节计算稳定 SHA-256 摘要。
+    private static func digest(
+        byteCount: Int,
+        diff: RepositoryDiff?,
+        onlyWhitespaceChanges: Bool
+    ) -> Data {
+        let flags = Data([(onlyWhitespaceChanges ? 1 : 0) | (diff != nil ? 2 : 0)])
+        let nul = Data([0])
+
+        var chunks: [Data] = [
+            Data("commit-diff-model-v1\0".utf8),
+            littleEndianBytes(byteCount),
+            flags,
+        ]
+
+        if let diff {
+            for file in diff.files {
+                appendFileDigestChunks(file, nul: nul, into: &chunks)
+            }
+        }
+
+        return foundationSha256Chunks(chunks: chunks)
+    }
+
+    /// 收集单个文件段的头信息与块原文字节至摘要输入分片。
+    private static func appendFileDigestChunks(_ file: DiffFile, nul: Data, into chunks: inout [Data]) {
+        chunks.append(Data([1, file.isBinary ? 1 : 0]))
+        chunks.append(Data((file.addedMode ?? "").utf8))
+        chunks.append(nul)
+        chunks.append(Data((file.deletedMode ?? "").utf8))
+        chunks.append(nul)
+
+        for header in file.headers {
+            chunks.append(Data(header.utf8))
+            chunks.append(nul)
+        }
+
+        for hunk in file.hunks {
+            chunks.append(Data([2]))
+            chunks.append(littleEndianBytes(hunk.oldStart))
+            chunks.append(littleEndianBytes(hunk.newStart))
+            chunks.append(Data(hunk.header.utf8))
+            chunks.append(nul)
+            chunks.append(hunk.rawContent)
+            chunks.append(nul)
+        }
+    }
+
+    /// 将整数编码为 8 字节小端数据，保证跨平台摘要字节稳定。
+    private static func littleEndianBytes(_ value: Int) -> Data {
+        var encoded = Int64(value).littleEndian
+        return withUnsafeBytes(of: &encoded) { Data($0) }
     }
 }
 
@@ -647,5 +742,11 @@ package enum GitObjectID {
         value.utf8.count >= 4 && value.utf8.allSatisfy {
             (48 ... 57).contains($0) || (97 ... 102).contains($0)
         }
+    }
+
+    /// 仅接受完整的 40 位（SHA-1）或 64 位（SHA-256）小写十六进制对象哈希，供不可变缓存准入校验。
+    package static func isFull(_ value: String) -> Bool {
+        let count = value.utf8.count
+        return (count == 40 || count == 64) && isValid(value)
     }
 }

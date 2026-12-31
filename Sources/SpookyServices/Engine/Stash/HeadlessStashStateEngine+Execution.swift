@@ -206,7 +206,8 @@ extension HeadlessStashStateEngine {
             return HeadlessStashDiffOutcome(
                 applied: raw.applied,
                 path: raw.path,
-                diff: raw.diff.map(CommitDiff.init(ffi:))
+                diff: raw.diff.map(CommitDiff.init(ffi:)),
+                loadingRemoved: raw.loadingRemoved
             )
         } catch {
             throw HistoryErrorMapping.mapHistoryError(error)
@@ -214,8 +215,16 @@ extension HeadlessStashStateEngine {
     }
 
     /// 在主线程同步处理储藏单文件补丁失败或取消。
-    public func failDiffRead(ticket: HeadlessStashDiffTicket) -> Bool {
-        ffi.failDiffRead(ticket: ticket.ffi)
+    public func failDiffRead(
+        ticket: HeadlessStashDiffTicket,
+        cancelled: Bool = false
+    ) -> HeadlessStashDiffFailOutcome {
+        let raw = ffi.failDiffRead(ticket: ticket.ffi, cancelled: cancelled)
+
+        return HeadlessStashDiffFailOutcome(
+            loadingRemoved: raw.loadingRemoved,
+            shouldReport: raw.shouldReport
+        )
     }
 
     /// 异步执行单文件补丁读取。
@@ -239,7 +248,8 @@ extension HeadlessStashStateEngine {
         return HeadlessStashDiffOutcome(
             applied: raw.applied,
             path: raw.path,
-            diff: raw.diff.map(CommitDiff.init(ffi:))
+            diff: raw.diff.map(CommitDiff.init(ffi:)),
+            loadingRemoved: raw.loadingRemoved
         )
     }
 }

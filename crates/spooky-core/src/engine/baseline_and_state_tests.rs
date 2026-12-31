@@ -17,7 +17,8 @@ use crate::engine::credentials::{
     PullRequestAssociations, PullRequestTarget,
 };
 use crate::engine::extension_states::{
-    PreparedStashChanges, PreparedStashRefresh, StashSelectionId, StashStateEngine,
+    PreparedStashChanges, PreparedStashDiff, PreparedStashRefresh, StashSelectionId,
+    StashStateEngine,
 };
 use crate::engine::file_persistence::wire::STORAGE_LOCK_FILE_NAME;
 use crate::engine::file_persistence::{
@@ -26,7 +27,7 @@ use crate::engine::file_persistence::{
 use crate::engine::file_views_state::{
     FileHistoryStateEngine, FileHistoryTarget, PreparedFileHistoryDetail,
 };
-use crate::engine::history_state::HistoryStateEngine;
+use crate::engine::history_state::{HistoryStateEngine, PreparedHistoryDiff};
 use crate::engine::host_aliases::{
     HostAliasCancelOutcome, HostAliasMigrationOutcome, HostAliasRecordsEngine,
 };
@@ -1183,10 +1184,10 @@ fn stash_fail_diff_read_after_reload_diffs_must_not_clear_new_loading_path() {
         .expect("begin ticket 2");
 
     // 已被 reload_diffs 取消的旧 ticket_1 收尾失败，不得清除新 ticket_2 的 loading_paths。
-    let still_valid = engine.fail_diff_read(&ticket_1);
+    let fail = engine.fail_diff_read(&ticket_1, true);
     assert!(
-        !still_valid,
-        "stale cancelled ticket_1 must not be treated as active"
+        !fail.loading_removed && !fail.should_report,
+        "stale cancelled ticket_1 must not report error or remove loading_paths"
     );
     assert!(
         engine
@@ -1195,6 +1196,13 @@ fn stash_fail_diff_read_after_reload_diffs_must_not_clear_new_loading_path() {
             .contains(&"src/lib.rs".to_owned()),
         "stale ticket_1 fail_diff_read must not clear ticket_2 loading_paths"
     );
+
+    // 当前活跃 ticket_2 的取消令牌被外层置位后执行 fail_diff_read：须移除 loading_paths 且不上报错误。
+    _ticket_2.cancel.cancel();
+    let cancelled_active = engine.fail_diff_read(&_ticket_2, true);
+    assert!(cancelled_active.loading_removed);
+    assert!(!cancelled_active.should_report);
+    assert!(engine.snapshot().loading_paths.is_empty());
 }
 
 #[test]
@@ -1229,6 +1237,163 @@ fn history_fail_diff_read_after_large_diff_replaces_refresh_must_not_clear_loadi
             .contains(&"large.bin".to_owned()),
         "ticket_2 must remain in loading_paths after stale ticket_1 fails"
     );
+}
+
+#[test]
+fn stash_show_large_replaces_in_flight_diff_without_dropping_ticket() {
+    let persistence = Arc::new(InMemoryPersistence::new(
+        PathBuf::from("/tmp/spooky-stash-large-replace-ticket"),
+        PathBuf::from("/tmp/spooky-stash-large-replace-cache"),
+    ));
+    let engine = StashStateEngine::new(persistence as Arc<dyn PersistencePort>);
+
+    let stash_id = fake_sha('5');
+    let entry = StashEntry {
+        index: 0,
+        id: stash_id.clone(),
+        parents: vec![fake_sha('6')],
+        date_unix: 1_700_000_000,
+        subject: "WIP on main: large".to_owned(),
+    };
+
+    let refresh_ticket = engine.begin_refresh().expect("begin refresh");
+    engine.commit_refresh_read(
+        &refresh_ticket,
+        &PreparedStashRefresh {
+            entries: vec![entry],
+        },
+        false,
+    );
+
+    engine.set_selected_ids(vec![StashSelectionId::new(0, stash_id.clone())]);
+
+    let changes_ticket = engine.begin_load_changes().expect("begin load changes");
+    engine.commit_changes_read(
+        &changes_ticket,
+        &PreparedStashChanges {
+            commit: Some(sample_commit(&stash_id, "WIP")),
+            files: vec![StashFileChange {
+                commit: stash_id,
+                file: sample_change("huge.bin"),
+                is_untracked: false,
+            }],
+        },
+        false,
+    );
+
+    // 在途普通读取尚未 fail_diff_read 前申请 show_large 升级票据：必须原子替换而非返回 None。
+    let ticket_1 = engine
+        .begin_load_diff("huge.bin", false)
+        .expect("initial normal ticket");
+    let ticket_2 = engine
+        .begin_load_diff("huge.bin", true)
+        .expect("show_large replacement ticket must succeed while ticket_1 is in flight");
+
+    assert!(ticket_1.cancel.is_cancelled());
+    assert!(
+        engine
+            .snapshot()
+            .loading_paths
+            .contains(&"huge.bin".to_owned())
+    );
+
+    // 迟到的旧 ticket_1 失败或提交都不得清除新请求的 loading_paths 或覆写结果。
+    let stale_fail = engine.fail_diff_read(&ticket_1, true);
+    assert!(!stale_fail.loading_removed);
+    assert!(!stale_fail.should_report);
+    assert!(
+        engine
+            .snapshot()
+            .loading_paths
+            .contains(&"huge.bin".to_owned())
+    );
+
+    let full_diff = sample_diff(b"STASH_FULL_DIFF");
+    let stale_commit = engine.commit_diff_read(
+        &ticket_1,
+        &PreparedStashDiff {
+            diff: sample_diff(b""),
+        },
+        false,
+    );
+    assert!(!stale_commit.applied);
+    assert!(
+        engine
+            .snapshot()
+            .loading_paths
+            .contains(&"huge.bin".to_owned())
+    );
+
+    let current_commit = engine.commit_diff_read(
+        &ticket_2,
+        &PreparedStashDiff {
+            diff: full_diff.clone(),
+        },
+        false,
+    );
+    assert!(current_commit.applied);
+    assert_eq!(current_commit.diff, Some(full_diff));
+    assert!(engine.snapshot().loading_paths.is_empty());
+}
+
+#[test]
+fn history_show_large_replaces_in_flight_diff_without_dropping_ticket() {
+    let persistence = Arc::new(InMemoryPersistence::new(
+        PathBuf::from("/tmp/spooky-history-large-replace-ticket"),
+        PathBuf::from("/tmp/spooky-history-large-replace-cache"),
+    ));
+    let engine = HistoryStateEngine::new(persistence as Arc<dyn PersistencePort>);
+
+    let commit_id = fake_sha('7');
+    engine.show_commit(Some(sample_commit(&commit_id, "Commit 7")));
+    engine.set_changes(vec![sample_change("huge.bin")]);
+
+    // 在途普通读取尚未 fail_diff_read 前申请 show_large 升级票据：必须原子替换而非返回 None。
+    let ticket_1 = engine
+        .prepare_load_diff("huge.bin", false, false)
+        .expect("initial normal ticket");
+    let ticket_2 = engine
+        .prepare_load_diff("huge.bin", true, false)
+        .expect("show_large replacement ticket must succeed while ticket_1 is in flight");
+
+    assert!(ticket_1.cancel.is_cancelled());
+    assert!(
+        engine
+            .snapshot()
+            .loading_paths
+            .contains(&"huge.bin".to_owned())
+    );
+
+    let stale_fail = engine.fail_diff_read(&ticket_1, true);
+    assert!(!stale_fail.loading_removed);
+    assert!(
+        engine
+            .snapshot()
+            .loading_paths
+            .contains(&"huge.bin".to_owned())
+    );
+
+    let full_diff = sample_diff(b"HISTORY_FULL_DIFF");
+    let stale_commit = engine.commit_diff_read(
+        &ticket_1,
+        &PreparedHistoryDiff {
+            diff: sample_diff(b""),
+        },
+        false,
+    );
+    assert!(!stale_commit.applied);
+
+    let current_commit = engine.commit_diff_read(
+        &ticket_2,
+        &PreparedHistoryDiff {
+            diff: full_diff.clone(),
+        },
+        false,
+    );
+    assert!(current_commit.applied);
+    assert!(current_commit.loading_removed);
+    assert_eq!(engine.cached_diff("huge.bin"), Some(full_diff));
+    assert!(engine.snapshot().loading_paths.is_empty());
 }
 
 #[test]

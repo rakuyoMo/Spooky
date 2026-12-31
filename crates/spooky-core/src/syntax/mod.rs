@@ -6,6 +6,7 @@ mod cache;
 pub mod coordinator;
 mod detect;
 pub mod engine;
+pub mod git_blobs;
 pub mod languages;
 mod parallel;
 mod scope_rules;
@@ -27,6 +28,7 @@ pub use coordinator::{
     SyntaxHighlightRequest,
 };
 pub use engine::{MAX_LINE_BYTES, highlight_lines};
+pub use git_blobs::{DiffBlobsHighlightError, GitDiffBlobsRequest};
 pub use languages::{
     PLAINTEXT_LANGUAGE, PathLanguage, UNKNOWN_FILE_LIMIT, detect_language, interpreter_language,
     language_for_path, language_named, may_color_diff, path_language,

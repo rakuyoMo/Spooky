@@ -29,6 +29,9 @@ public struct SyntaxHighlightCoordinator: Sendable {
     /// 底层 Rust FFI 协调器实例。
     private let ffi: FfiSyntaxHighlightCoordinator
 
+    /// 供跨模块服务层复用进程级语法着色缓存的底层 Rust 协调器句柄。
+    package var ffiCoordinator: FfiSyntaxHighlightCoordinator { ffi }
+
     /// 创建独立的语法着色协调器实例。
     public init() {
         ffi = FfiSyntaxHighlightCoordinator()

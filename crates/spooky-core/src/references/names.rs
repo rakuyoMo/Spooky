@@ -3,7 +3,7 @@
 use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::git::{GitCommandResult, GitExecutionOptions, GitRunner, is_valid_object_id};
+use crate::git::{GitCommandResult, GitExecutionOptions, GitRunner, is_full_object_id};
 use crate::runtime::CancelToken;
 
 use super::{ReferenceError, args};
@@ -195,7 +195,7 @@ fn is_plausible_name(name: &str) -> bool {
         && !name.contains("@{")
         && name != "HEAD"
         && !name.chars().any(is_control)
-        && !(matches!(name.len(), 40 | 64) && is_valid_object_id(name))
+        && !is_full_object_id(name)
 }
 
 /// 依次按字符、序列、边界、组件和对象歧义说明名称被拒的原因。

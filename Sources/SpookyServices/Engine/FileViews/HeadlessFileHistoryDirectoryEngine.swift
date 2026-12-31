@@ -59,6 +59,9 @@ public struct HeadlessDirectoryFileLoadOutcome: Sendable, Equatable {
 
     /// 解析出的单文件补丁。
     public let diff: CommitDiff?
+
+    /// 本次提交结束后是否从 `loadingPaths` 移除了该路径。
+    public let loadingRemoved: Bool
 }
 
 // MARK: - HeadlessPreparedDirectoryFileLoad
@@ -261,7 +264,8 @@ public final class HeadlessFileHistoryDirectoryEngine {
                 path: outcome.path,
                 requestID: requestID,
                 target: outcome.target.map(FileHistoryTarget.init(ffi:)),
-                diff: outcome.diff.map(CommitDiff.init(ffi:))
+                diff: outcome.diff.map(CommitDiff.init(ffi:)),
+                loadingRemoved: outcome.loadingRemoved
             )
         } catch {
             throw HistoryErrorMapping.mapHistoryError(error)
@@ -294,7 +298,8 @@ public final class HeadlessFileHistoryDirectoryEngine {
                 path: outcome.path,
                 requestID: requestID,
                 target: outcome.target.map(FileHistoryTarget.init(ffi:)),
-                diff: outcome.diff.map(CommitDiff.init(ffi:))
+                diff: outcome.diff.map(CommitDiff.init(ffi:)),
+                loadingRemoved: outcome.loadingRemoved
             )
         } catch {
             throw HistoryErrorMapping.mapHistoryError(error)

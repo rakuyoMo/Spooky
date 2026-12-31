@@ -50,6 +50,7 @@ extension RepositoryWindowController {
         let detail = NSHostingController(
             rootView: FileHistoryDetailView(session: session, state: session.fileHistory)
                 .environment(\.appSettings, session.engine.appSettings)
+                .environment(\.readOnlyDiffCache, session.readOnlyDiffCache)
         )
         detail.sizingOptions = [.minSize]
 

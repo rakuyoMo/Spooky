@@ -20,7 +20,8 @@ struct FileHistoryDirectoryView: View {
             files: state.files,
             selection: $state.fileSelection,
             expandedPaths: $state.expandedPaths,
-            loadDiff: { state.load($0) }
+            loadDiff: { state.load($0) },
+            scrollIdentity: identity
         ) {
             EmptyView()
         } menu: { files in
@@ -34,6 +35,7 @@ struct FileHistoryDirectoryView: View {
             .onDisappear { state.setVisible(file.path, visible: false, identity: identity) }
         }
         .id(identity)
+        .environment(\.readOnlyDiffCache, session.readOnlyDiffCache)
     }
 
     /// 文件的右键菜单，与提交详情的变更集相同；作用的文件里有读不出内容的，查看与导出不可用。

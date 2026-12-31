@@ -1,10 +1,13 @@
 import Foundation
+import Observation
 import SpookyDomain
 import Testing
 import TestSupport
 
 @testable import Spooky
 @testable import SpookyMacAdapters
+
+// MARK: - FileHistoryDirectoryLoadingTests
 
 /// 用实际 Git 闸门验证目录读取的失败隔离与过期请求取消。
 @MainActor
@@ -242,7 +245,7 @@ struct FileHistoryDirectoryLoadingTests {
     /// 只拦下 `a.txt` 的补丁：`fail` 存在时直接失败；否则读出真实补丁，按上下文行数停在对应闸门上，放行后再输出。
     ///
     /// - Parameter gates: shell `case` 模式与闸门，模式匹配 `--unified=` 的值，`*` 匹配全部。
-    private func gatedRunner(
+    func gatedRunner(
         location: RepositoryLocation,
         tools: URL,
         gates: [(String, ProcessGate)]
@@ -285,10 +288,119 @@ struct FileHistoryDirectoryLoadingTests {
     }
 
     /// 提交当前工作区并读取真实元信息。
-    private func commit(_ runner: GitRunner) async throws -> HistoryCommit {
+    func commit(_ runner: GitRunner) async throws -> HistoryCommit {
         _ = try await runner.run(["add", "--all"])
         _ = try await runner.run(["commit", "-qm", "change"])
         let head = try await RepositoryReferences(runner: runner).resolve("HEAD")
         return try #require(try await RepositoryHistory(runner: runner).page(roots: [head]).commits.first)
+    }
+}
+
+// MARK: - Cancelled Commit & Show Large Deduplication
+
+extension FileHistoryDirectoryLoadingTests {
+    /// `commitLoadRead` 时刻底层票据已取消导致早退时，Swift 侧 `loadingPaths` 须同步清零；
+    /// 同一路径已处于大补丁放行读取在途时，重复调用 `load(showLarge: true)` 须去重保活。
+    @Test("目录补丁提交遇取消早退同步清零加载状态且大补丁重复放行去重")
+    func cancelledCommitClearsLoadingPathsAndDeduplicatesShowLarge() async throws {
+        let directory = try FileViewsTests.temporaryDirectory()
+        let tools = try FileViewsTests.temporaryDirectory()
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            try? FileManager.default.removeItem(at: tools)
+        }
+
+        let runner = try await FileViewsTests.initializeRepository(at: .local(path: directory.path))
+        let largePayload = (1 ... 120)
+            .map { "line \($0): " + String(repeating: "z", count: 40) }
+            .joined(separator: "\n") + "\n"
+        try Data(largePayload.utf8).write(to: directory.appending(path: "a.txt"))
+        let first = try await commit(runner)
+        let files = try await RepositoryHistory(runner: runner).changes(in: first.id)
+
+        // 1. 大补丁放行在途期间重复触发 load(showLarge: true)：保持原 requestID 且只放行一次真实读取。
+        let largeGate = try ProcessGate(in: tools, name: "dir-show-large")
+        defer { largeGate.release() }
+
+        let largeGatedRunner = try gatedRunner(
+            location: runner.location,
+            tools: tools,
+            gates: [("*", largeGate)]
+        )
+        let activities = RepositoryActivities()
+        let state = FileHistoryDirectoryState(warningKilobytes: { 1 })
+        defer { state.close() }
+
+        state.open(commit: first, files: files, runner: runner, activities: activities, records: false)
+        state.setVisible("a.txt", visible: true, identity: state.identity)
+        await until { state.loadingPaths.isEmpty && state.diffs["a.txt"] != nil }
+        #expect(state.diffs["a.txt"]?.diff == nil)
+
+        state.open(commit: first, files: files, runner: largeGatedRunner, activities: activities, records: true)
+        state.load("a.txt", showLarge: true)
+        await largeGate.arrival()
+
+        let activeRequestID = try #require(state.requests["a.txt"])
+        state.load("a.txt", showLarge: true)
+        #expect(state.requests["a.txt"] == activeRequestID)
+
+        largeGate.release()
+        await until { state.loadingPaths.isEmpty && state.diffs["a.txt"]?.diff != nil }
+        #expect(state.requests["a.txt"] == activeRequestID)
+        #expect(activities.items.filter { $0.status == .finished }.count == 1)
+
+        // 2. prepareLoadRead 刚成功返回、即将进入 commitLoadRead 时底层票据已取消：
+        // Swift 侧 loadingPaths 必须与无头引擎同步清零。
+        let cancelActivities = RepositoryActivities()
+        let cancelState = FileHistoryDirectoryState()
+        defer { cancelState.close() }
+
+        cancelState.open(commit: first, files: files, runner: runner, activities: cancelActivities, records: true)
+
+        withObservationTracking {
+            _ = cancelActivities.items
+        } onChange: {
+            MainActor.assumeIsolated {
+                _ = cancelState.core.setVisible("a.txt", visible: false, identity: cancelState.identity)
+                _ = cancelState.core.reloadDiffs()
+            }
+        }
+
+        cancelState.setVisible("a.txt", visible: true, identity: cancelState.identity)
+        await until { cancelActivities.items.count == 1 }
+        await Task.yield()
+
+        #expect(cancelState.core.snapshot.loadingPaths.isEmpty)
+        #expect(cancelState.loadingPaths.isEmpty)
+
+        // 3. 当前请求在 commitLoadRead 时刻仅底层 ticket.cancel 置位（Swift 任务未取消）时，
+        // applyPreparedLoadRead 须同步清除双侧 loadingPaths 且不写入补丁缓存。
+        let ticketCancelState = FileHistoryDirectoryState()
+        defer { ticketCancelState.close() }
+
+        ticketCancelState.open(
+            commit: first,
+            files: files,
+            runner: runner,
+            activities: cancelActivities,
+            records: false
+        )
+        let ticket = try #require(ticketCancelState.core.beginLoad("a.txt", showLarge: true, records: false))
+        ticketCancelState.syncFromEngineOpen(runner: runner, activities: cancelActivities)
+
+        let prepared = try await runner.withHistoryFFI { ffiRunner, token in
+            try await ticketCancelState.core.prepareLoadRead(
+                runner: ffiRunner,
+                ticket: ticket,
+                cancelToken: token
+            )
+        }
+
+        ticket.cancel()
+        try ticketCancelState.applyPreparedLoadRead(ticket: ticket, prepared: prepared)
+
+        #expect(ticketCancelState.core.snapshot.loadingPaths.isEmpty)
+        #expect(ticketCancelState.loadingPaths.isEmpty)
+        #expect(ticketCancelState.diffs["a.txt"] == nil)
     }
 }

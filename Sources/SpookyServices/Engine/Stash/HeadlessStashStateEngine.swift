@@ -168,6 +168,20 @@ public struct HeadlessStashDiffOutcome: Sendable, Equatable {
 
     /// 读取到的补丁内容。
     public let diff: CommitDiff?
+
+    /// 本次读取结束后是否从 `loadingPaths` 移除了该路径。
+    public let loadingRemoved: Bool
+}
+
+// MARK: - HeadlessStashDiffFailOutcome
+
+/// 储藏单文件补丁读取失败或取消的提交结果。
+public struct HeadlessStashDiffFailOutcome: Sendable, Equatable {
+    /// 是否从 `loadingPaths` 移除了该路径。
+    public let loadingRemoved: Bool
+
+    /// 是否应向界面报告错误。
+    public let shouldReport: Bool
 }
 
 // MARK: - HeadlessStashStateSnapshot

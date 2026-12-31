@@ -43,6 +43,7 @@ extension RepositoryHistoryState {
         searchTask = nil
         comparisonTask?.cancel()
         comparisonTask = nil
+        diffScheduler.reset(preservingPriority: true)
         changeTask?.cancel()
         changeTask = nil
 
@@ -51,6 +52,7 @@ extension RepositoryHistoryState {
         }
 
         diffTasks = [:]
+        activeDiffTasks = [:]
         loadingPaths = []
         isLoadingChanges = false
         core.suspend()
@@ -59,6 +61,7 @@ extension RepositoryHistoryState {
     /// 关闭仓库时清除全部快照和选区。
     func close() {
         suspend()
+        diffScheduler.reset()
         cancelLookupCheck()
         core.close()
         runner = nil

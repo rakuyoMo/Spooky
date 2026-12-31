@@ -7,15 +7,10 @@ import SwiftUI
 /// 变更集的滚动区域：上面是调用方给的头部，下面是逐个文件的行，文件行的点选、多选、方向键与选中底在各处一致。
 ///
 /// 提交详情（含 Reflog）、储藏详情、比较视图（比较两个版本、Branches Review、Pull Request）与目录的文件历史共用。
+/// 底层使用 AppKit `NSScrollView` 与 ``ChangesetDocumentView`` 统一管理高度记忆、三区挂载与原子滚动锚点补偿。
 /// 单击选中一行，⇧ 单击从锚点连续选，⌘ 单击切换一行；滚动内容有键盘焦点时 ↑ ↓ 移动选中；
 /// 右键点在选区里作用于整个选区，点在选区外只作用于被点的一行，选区不变。
 struct ChangesetFileList<Header: View, Menu: View, Diff: View, FileBadge: View>: View {
-    /// 可见文件只服务于键盘移动，不参与视图排版；用引用存储避免滚动回调写回列表状态。
-    private final class VisibleFiles {
-        /// 当前完整露出的文件路径。
-        var paths = Set<String>()
-    }
-
     /// 文件，按显示的先后；连续选与方向键都按这个顺序。
     let files: [CommitFileChange]
 
@@ -36,6 +31,12 @@ struct ChangesetFileList<Header: View, Menu: View, Diff: View, FileBadge: View>:
     /// 从文件行拖出的内容；不能拖动的列表为 nil。
     var drag: ((CommitFileChange) -> NSItemProvider)? = nil
 
+    /// 变更集身份标识；切换提交、比较或储藏时重置高度记忆与滚动位置，同一身份的后台刷新保位。
+    var scrollIdentity: AnyHashable? = nil
+
+    /// 视口与预载区展开文件优先级变化时通知上层补丁调度器。
+    var onPriorityChange: (([String], [String]) -> Void)? = nil
+
     /// 文件行上面、同在一个滚动区域里的内容。
     @ViewBuilder
     let header: () -> Header
@@ -52,25 +53,22 @@ struct ChangesetFileList<Header: View, Menu: View, Diff: View, FileBadge: View>:
     @ViewBuilder
     let badge: (CommitFileChange) -> FileBadge
 
-    /// 滚动内容有键盘焦点时，↑ ↓ 移动文件的选中。
-    @FocusState
-    private var focused: Bool
-
-    /// 窗口是否在前，决定文件行选中底的颜色。
-    @Environment(\.appearsActive)
-    private var appearsActive
-
-    /// 完整露在滚动区域里的文件行，键盘移动选中时据此判断要不要滚动。
-    @State
-    private var visibleFiles = VisibleFiles()
-
-    /// 头部与文件行在同一个惰性排版的滚动内容里。
+    /// 由 AppKit 滚动容器承载头部与全部文件行。
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                content(proxy: proxy)
-            }
-        }
+        ChangesetScrollContainer(
+            scrollIdentity: scrollIdentity,
+            files: files,
+            selection: $selection,
+            expandedPaths: $expandedPaths,
+            inset: inset,
+            loadDiff: loadDiff,
+            drag: drag,
+            onPriorityChange: onPriorityChange,
+            header: header,
+            menu: menu,
+            diff: diff,
+            badge: badge
+        )
     }
 
     /// 创建带文件行右侧标记的文件列表。
@@ -81,6 +79,8 @@ struct ChangesetFileList<Header: View, Menu: View, Diff: View, FileBadge: View>:
         inset: CGFloat = 0,
         loadDiff: @escaping (String) -> Void,
         drag: ((CommitFileChange) -> NSItemProvider)? = nil,
+        scrollIdentity: AnyHashable? = nil,
+        onPriorityChange: (([String], [String]) -> Void)? = nil,
         @ViewBuilder header: @escaping () -> Header,
         @ViewBuilder menu: @escaping ([CommitFileChange]) -> Menu,
         @ViewBuilder diff: @escaping (CommitFileChange) -> Diff,
@@ -92,143 +92,19 @@ struct ChangesetFileList<Header: View, Menu: View, Diff: View, FileBadge: View>:
         self.inset = inset
         self.loadDiff = loadDiff
         self.drag = drag
+        self.scrollIdentity = scrollIdentity
+        self.onPriorityChange = onPriorityChange
         self.header = header
         self.menu = menu
         self.diff = diff
         self.badge = badge
-    }
-
-    /// 滚动内容：头部与逐个文件行，整块接收键盘焦点。
-    ///
-    /// - Parameter proxy: 键盘移动选中后把新选中的文件行滚到可见处。
-    private func content(proxy: ScrollViewProxy) -> some View {
-        // 焦点在这里读出：文件行是 `LazyVStack` 惰性排出的，只在行里读时，焦点变化不会让已排出的行重画
-        let emphasized = appearsActive && focused
-
-        let selectionColor = NSColor.listSelection(
-            emphasized: emphasized,
-            key: appearsActive,
-            background: .windowBackgroundColor
-        )
-
-        return LazyVStack(alignment: .leading, spacing: 0) {
-            header()
-
-            ForEach(files) { file in
-                VStack(spacing: 0) {
-                    row(file, selectionColor: selectionColor, emphasized: emphasized)
-                    Divider()
-                }
-                .padding(.horizontal, inset)
-            }
-        }
-        .focusable()
-        .focused($focused)
-        .focusEffectDisabled()
-        .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
-            move(press, proxy: proxy)
-        }
-    }
-
-    /// 单个文件行，展开时才读取它的 Diff；整行都能点选与右键，能拖动的列表整行都能拖出。
-    ///
-    /// - Parameters:
-    ///   - file: 变更文件。
-    ///   - selectionColor: 选中时垫在文件行下面的颜色。
-    ///   - emphasized: 选中底是强调色，选中行的路径改为白色。
-    private func row(_ file: CommitFileChange, selectionColor: NSColor, emphasized: Bool) -> some View {
-        let selected = selection.paths.contains(file.path)
-
-        return ChangesetFileRow(
-            isExpanded: Binding(
-                get: { expandedPaths.contains(file.path) },
-                set: {
-                    if $0 {
-                        expandedPaths.insert(file.path)
-                        loadDiff(file.path)
-                    } else {
-                        expandedPaths.remove(file.path)
-                    }
-                }
-            ),
-            selection: selected ? selectionColor : nil,
-            select: { click(file.path) },
-            drag: drag.map { provider in { provider(file) } }
-        ) {
-            HStack(spacing: 6) {
-                CommitFileLabel(file: file, emphasized: selected && emphasized)
-
-                badge(file)
-            }
-            .onScrollVisibilityChange(threshold: 1) { visible in
-                if visible {
-                    visibleFiles.paths.insert(file.path)
-                } else {
-                    visibleFiles.paths.remove(file.path)
-                }
-            }
-        } menu: {
-            menu(affectedFiles(file))
-        } diff: {
-            diff(file)
-        }
-    }
-
-    /// 右键这一行时实际作用的文件：点在选区里是整个选区，点在选区外只是这一行，选区不变。
-    private func affectedFiles(_ file: CommitFileChange) -> [CommitFileChange] {
-        let paths = Set(selection.affected(clicked: file.path, order: files.map(\.path)))
-
-        return files.filter { paths.contains($0.path) }
-    }
-
-    /// 点选一个文件行：按住 ⇧ 连续选，按住 ⌘ 切换这一行；键盘焦点随之交给文件行所在的滚动内容。
-    private func click(_ path: String) {
-        let modifiers = NSEvent.modifierFlags
-
-        selection.click(
-            path,
-            extending: modifiers.contains(.shift),
-            toggling: modifiers.contains(.command),
-            order: files.map(\.path)
-        )
-
-        focused = true
-    }
-
-    /// ↑ ↓ 把文件的选中移到上一行或下一行，按住 ⇧ 从锚点连续选；没有文件时交给别处处理。
-    ///
-    /// 移到的行没有完整露出时，滚到刚好露出：向上移贴着上边，向下移贴着下边。
-    private func move(_ press: KeyPress, proxy: ScrollViewProxy) -> KeyPress.Result {
-        guard !files.isEmpty else {
-            return .ignored
-        }
-
-        let movingDown = press.key == .downArrow
-
-        selection.move(
-            by: movingDown ? 1 : -1,
-            extending: press.modifiers.contains(.shift),
-            order: files.map(\.path)
-        )
-
-        let target = selection.scrollTarget(
-            movingDown: movingDown,
-            visible: visibleFiles.paths,
-            expanded: expandedPaths
-        )
-
-        if let target {
-            proxy.scrollTo(target.path, anchor: target.alignsTop ? .top : .bottom)
-        }
-
-        return .handled
     }
 }
 
 // MARK: - Convenience Init
 
 extension ChangesetFileList where FileBadge == EmptyView {
-    /// 不附带右侧标记的默认初始化器，保持既有调用方无需改动。
+    /// 不附带右侧标记的默认初始化器。
     init(
         files: [CommitFileChange],
         selection: Binding<ChangesetFileSelection>,
@@ -236,6 +112,8 @@ extension ChangesetFileList where FileBadge == EmptyView {
         inset: CGFloat = 0,
         loadDiff: @escaping (String) -> Void,
         drag: ((CommitFileChange) -> NSItemProvider)? = nil,
+        scrollIdentity: AnyHashable? = nil,
+        onPriorityChange: (([String], [String]) -> Void)? = nil,
         @ViewBuilder header: @escaping () -> Header,
         @ViewBuilder menu: @escaping ([CommitFileChange]) -> Menu,
         @ViewBuilder diff: @escaping (CommitFileChange) -> Diff
@@ -247,10 +125,170 @@ extension ChangesetFileList where FileBadge == EmptyView {
             inset: inset,
             loadDiff: loadDiff,
             drag: drag,
+            scrollIdentity: scrollIdentity,
+            onPriorityChange: onPriorityChange,
             header: header,
             menu: menu,
             diff: diff,
             badge: { _ in EmptyView() }
+        )
+    }
+}
+
+// MARK: - ChangesetScrollContainer
+
+/// 将 `ChangesetFileList` 桥接至原生 AppKit `ChangesetScrollView` 与 `ChangesetDocumentView`。
+private struct ChangesetScrollContainer<Header: View, Menu: View, Diff: View, FileBadge: View>: NSViewRepresentable {
+    /// 变更集身份标识。
+    let scrollIdentity: AnyHashable?
+
+    /// 变更文件列表。
+    let files: [CommitFileChange]
+
+    /// 文件行选区绑定。
+    @Binding
+    var selection: ChangesetFileSelection
+
+    /// 文件展开路径集合绑定。
+    @Binding
+    var expandedPaths: Set<String>
+
+    /// 文件行左右缩进。
+    let inset: CGFloat
+
+    /// 展开文件时触发补丁读取的回调。
+    let loadDiff: (String) -> Void
+
+    /// 可选文件拖出载荷构造器。
+    let drag: ((CommitFileChange) -> NSItemProvider)?
+
+    /// 视口与预载区优先级变更回调。
+    let onPriorityChange: (([String], [String]) -> Void)?
+
+    /// 变更集头部视图构造器。
+    let header: () -> Header
+
+    /// 文件行右键菜单构造器。
+    let menu: ([CommitFileChange]) -> Menu
+
+    /// 单文件展开补丁视图构造器。
+    let diff: (CommitFileChange) -> Diff
+
+    /// 文件行右侧徽标构造器。
+    let badge: (CommitFileChange) -> FileBadge
+
+    /// 创建无边框、透明底色、仅竖向滚动条的原生滚动容器并挂载翻转文档视图。
+    func makeNSView(context _: Context) -> ChangesetScrollView {
+        let scrollView = ChangesetScrollView()
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        scrollView.contentView.postsFrameChangedNotifications = true
+        scrollView.documentView = ChangesetDocumentView()
+        return scrollView
+    }
+
+    /// 将最新数据快照、SwiftUI 环境与交互回调同步到 `ChangesetDocumentView`。
+    func updateNSView(_ scrollView: ChangesetScrollView, context: Context) {
+        guard let documentView = scrollView.documentView as? ChangesetDocumentView else {
+            return
+        }
+
+        let snapshot = self
+        let selectionBinding = $selection
+
+        let makeHeaderView: () -> AnyView = {
+            AnyView(
+                VStack(alignment: .leading, spacing: 0) {
+                    snapshot.header()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            )
+        }
+
+        let makeRowView: (CommitFileChange, NSColor?, Bool) -> AnyView = { [weak documentView] file, color, strong in
+            snapshot.makeRowContent(
+                file: file,
+                selectionColor: color,
+                emphasized: strong,
+                documentView: documentView
+            )
+        }
+
+        let configuration = ChangesetDocumentConfiguration(
+            scrollIdentity: scrollIdentity,
+            files: files,
+            selection: selection,
+            expandedPaths: expandedPaths,
+            environment: context.environment,
+            makeHeaderView: makeHeaderView,
+            makeRowView: makeRowView,
+            onSelectionChange: { updated in
+                selectionBinding.wrappedValue = updated
+            },
+            onPriorityChange: onPriorityChange
+        )
+
+        documentView.apply(configuration)
+    }
+
+    /// 构造单个文件行的 SwiftUI 视图（含披露三角、点选、拖拽、右键菜单、展开 Diff 与底部分隔线）。
+    private func makeRowContent(
+        file: CommitFileChange,
+        selectionColor: NSColor?,
+        emphasized: Bool,
+        documentView: ChangesetDocumentView?
+    ) -> AnyView {
+        let selected = selectionColor != nil
+        let expandedBinding = $expandedPaths
+        let loadDiff = loadDiff
+
+        let isExpanded = Binding<Bool>(
+            get: { expandedBinding.wrappedValue.contains(file.path) },
+            set: { [weak documentView] nextValue in
+                documentView?.noteExplicitToggle(path: file.path)
+
+                if nextValue {
+                    expandedBinding.wrappedValue.insert(file.path)
+                    loadDiff(file.path)
+                } else {
+                    expandedBinding.wrappedValue.remove(file.path)
+                }
+            }
+        )
+
+        let affected: () -> [CommitFileChange] = {
+            let paths = Set(selection.affected(clicked: file.path, order: files.map(\.path)))
+            return files.filter { paths.contains($0.path) }
+        }
+
+        return AnyView(
+            VStack(spacing: 0) {
+                ChangesetFileRow(
+                    isExpanded: isExpanded,
+                    selection: selectionColor,
+                    select: { [weak documentView] in
+                        documentView?.handleUserRowClick(path: file.path)
+                    },
+                    drag: drag.map { provider in { provider(file) } }
+                ) {
+                    HStack(spacing: 6) {
+                        CommitFileLabel(file: file, emphasized: selected && emphasized)
+
+                        badge(file)
+                    }
+                } menu: {
+                    menu(affected())
+                } diff: {
+                    diff(file)
+                }
+
+                Divider()
+            }
+            .padding(.horizontal, inset)
         )
     }
 }

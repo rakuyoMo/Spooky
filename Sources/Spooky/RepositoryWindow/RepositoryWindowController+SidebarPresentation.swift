@@ -31,10 +31,12 @@ extension RepositoryWindowController {
         return window?.toolbar?.items.first { $0.itemIdentifier == RepositoryToolbar.sidebarToggle }?.view
     }
 
-    /// 构造注入跨平台配置桥接并按最小内容尺寸约束的 SwiftUI 宿主控制器。
+    /// 构造注入跨平台配置桥接与会话只读 Diff 缓存、按最小内容尺寸约束的 SwiftUI 宿主控制器。
     func makeHostedView(_ content: some View) -> NSViewController {
         let controller = NSHostingController(
-            rootView: content.environment(\.appSettings, session.engine.appSettings)
+            rootView: content
+                .environment(\.appSettings, session.engine.appSettings)
+                .environment(\.readOnlyDiffCache, session.readOnlyDiffCache)
         )
         controller.sizingOptions = [.minSize]
         return controller

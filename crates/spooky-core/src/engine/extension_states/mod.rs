@@ -16,8 +16,9 @@ pub use reflog_state::{
 };
 pub use stash_state::{
     PreparedStashChanges, PreparedStashDiff, PreparedStashRefresh, StashChangesOutcome,
-    StashChangesTicket, StashDiffOutcome, StashDiffTicket, StashRefreshOutcome, StashRefreshTicket,
-    StashSelectionId, StashStateEngine, StashStateSnapshot, stash_selection_after_refresh,
+    StashChangesTicket, StashDiffFailOutcome, StashDiffOutcome, StashDiffTicket,
+    StashRefreshOutcome, StashRefreshTicket, StashSelectionId, StashStateEngine,
+    StashStateSnapshot, stash_selection_after_refresh,
 };
 pub use submodule_state::{
     PreparedSubmoduleRefresh, SubmoduleRefreshOutcome, SubmoduleRefreshTicket,

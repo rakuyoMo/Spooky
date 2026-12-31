@@ -8,6 +8,15 @@ import SwiftUI
 ///
 /// 提交详情、储藏详情与文件历史的补丁都出自某个提交里的一个文件，共用这一来源。
 struct CommitFileDiffSource: Sendable {
+    /// 只读补丁语法加载的完成语义：区分正常完成（含纯文本与超限）与失败 / 取消，避免失败结果写入缓存。
+    enum SyntaxLoadResult: Equatable {
+        /// 正常完成并取得语法片段（空值表示纯文本、不可着色或超过阈值，仍可安全缓存）。
+        case completed(DiffSyntax?)
+
+        /// 底层读取失败或任务已取消，只供当前视图兜底显示，不得写入会话缓存。
+        case failed
+    }
+
     /// 补丁所在的提交。
     let commit: String
 
@@ -23,6 +32,14 @@ struct CommitFileDiffSource: Sendable {
     /// 按需读取完整文件补丁的加载器。
     private let fullDiffLoader: @Sendable (DiffOptions, Int) async -> CommitDiff?
 
+    /// 按双侧 Blob 对象哈希直接读取并着色的快路径加载器；为空时回退整文件补丁路径。
+    private let blobSyntaxLoader: (
+        @Sendable (String?, String, String?, String, Int) async throws -> DiffSyntax?
+    )?
+
+    /// 按新版 Blob 对象哈希直接读取全文各行（键为 1 起始行号）的加载器；为空时回退整文件补丁路径。
+    private let newBlobLinesLoader: (@Sendable (String) async -> [Int: Data]?)?
+
     /// 按需读取图片两侧对象内容的加载器。
     private let imageLoader: @Sendable (DiffFile) async throws -> DiffImageContents
 
@@ -34,6 +51,8 @@ struct CommitFileDiffSource: Sendable {
     ///   - base: 比较两个版本时的基准提交；为空时与提交的父提交比较。
     ///   - mergeMode: 合并提交的 Diff 方式。
     ///   - fullDiffLoader: 按需读取完整文件补丁的加载器。
+    ///   - blobSyntaxLoader: 可选的双侧 Blob 哈希语法着色快路径加载器。
+    ///   - newBlobLinesLoader: 可选的新版 Blob 哈希全文按行读取加载器。
     ///   - imageLoader: 按需读取图片两侧对象内容的加载器。
     init(
         commit: String,
@@ -41,6 +60,10 @@ struct CommitFileDiffSource: Sendable {
         base: String? = nil,
         mergeMode: MergeDiffMode = .firstParent,
         fullDiffLoader: @escaping @Sendable (DiffOptions, Int) async -> CommitDiff?,
+        blobSyntaxLoader: (
+            @Sendable (String?, String, String?, String, Int) async throws -> DiffSyntax?
+        )? = nil,
+        newBlobLinesLoader: (@Sendable (String) async -> [Int: Data]?)? = nil,
         imageLoader: @escaping @Sendable (DiffFile) async throws -> DiffImageContents
     ) {
         self.commit = commit
@@ -48,49 +71,157 @@ struct CommitFileDiffSource: Sendable {
         self.base = base
         self.mergeMode = mergeMode
         self.fullDiffLoader = fullDiffLoader
+        self.blobSyntaxLoader = blobSyntaxLoader
+        self.newBlobLinesLoader = newBlobLinesLoader
         self.imageLoader = imageLoader
     }
 
-    /// 开着 Diff 着色时为显示的补丁着色；全文补丁只由提交决定，按哈希复用。
-    ///
-    /// 全文补丁同样受大 Diff 警告阈值约束，超过阈值或识别不了语言时返回空，按纯文本显示。
+    /// 校验补丁是否属于常规单文件文本 Diff，并返回两侧有效的 Blob 对象哈希；
+    /// 组合 Diff、类型变更、二进制、子模块、符号链接或缺失有效哈希时返回 `nil`。
+    static func regularBlobObjectIDs(in diff: RepositoryDiff) -> (old: String?, new: String?)? {
+        guard
+            diff.files.count == 1,
+            let file = diff.files.first,
+            !file.isBinary,
+            file.hunks.allSatisfy({ $0.combinedRanges == nil })
+        else {
+            return nil
+        }
+
+        guard file.metadata.oldModes.allSatisfy(isRegularBlobMode) else {
+            return nil
+        }
+
+        if let newMode = file.metadata.newMode, !isRegularBlobMode(newMode) {
+            return nil
+        }
+
+        if let added = file.addedMode, let mode = DiffFileMode(added), !isRegularBlobMode(mode) {
+            return nil
+        }
+
+        if let deleted = file.deletedMode, let mode = DiffFileMode(deleted), !isRegularBlobMode(mode) {
+            return nil
+        }
+
+        let ids = file.objectIDs
+
+        guard ids.old != nil || ids.new != nil else {
+            return nil
+        }
+
+        guard
+            ids.old.map(GitObjectID.isFull) ?? true,
+            ids.new.map(GitObjectID.isFull) ?? true
+        else {
+            return nil
+        }
+
+        return ids
+    }
+
+    /// 判断文件模式是否对应常规文本 Blob（排除子模块、符号链接与目录对象）。
+    private static func isRegularBlobMode(_ mode: DiffFileMode) -> Bool {
+        mode.kind != .submodule && mode.kind != .symbolicLink && mode.kind != .directory
+    }
+
+    /// 构造用于两栏展开折叠段的新版全文来源：常规单文件且具备有效新版 Blob 哈希时优先走缓存 Blob 直读。
+    @MainActor
+    func entireFile(for diff: RepositoryDiff) -> DiffEntireFile {
+        if
+            let newBlobLinesLoader,
+            let objectIDs = Self.regularBlobObjectIDs(in: diff),
+            let newObjectID = objectIDs.new
+        {
+            return DiffEntireFile(readLines: {
+                if let lines = await newBlobLinesLoader(newObjectID) {
+                    return lines
+                }
+
+                // Blob 读取失败时自动回退整文件补丁路径。
+                guard let fallbackDiff = await entireFileDiff() else {
+                    return nil
+                }
+
+                return await DiffEntireFile.newLines(in: fallbackDiff)
+            })
+        }
+
+        return DiffEntireFile(read: { await entireFileDiff() })
+    }
+
+    /// 开着 Diff 着色时为显示的补丁着色：常规单文件优先经双侧 Blob 哈希直读着色，其余自动回退整文件补丁路径。
     ///
     /// - Parameters:
     ///   - diff: 正在显示的补丁；已经包含两侧全文时直接使用。
-    ///   - entireFile: 另取的整文件补丁交给它，两栏展开折叠段时不再读取。
-    ///   - persistence: 读取全局 Diff 选项与大 Diff 警告阈值的持久化端口。
+    ///   - diffOptions: 生效的 Diff 显示选项（忽略空白与显示整个文件）。
+    ///   - syntaxEnabled: 有效 Diff 语法着色开关。
+    ///   - warningKilobytes: 额外读取全文或 Blob 时的字节上限（KiB）。
+    ///   - entireFile: 走整文件补丁回退路径时把已读到的整文件补丁交给它，供两栏展开折叠段直接复用。
     @MainActor
-    func syntax(
+    func loadSyntax(
         for diff: RepositoryDiff,
-        entireFile: DiffEntireFile? = nil,
-        persistence: any PersistencePort = UserDefaultsPersistence()
-    ) async -> DiffSyntax? {
+        diffOptions: DiffOptions,
+        syntaxEnabled: Bool,
+        warningKilobytes: Int,
+        entireFile: DiffEntireFile? = nil
+    ) async -> SyntaxLoadResult {
         let oldPath = file.originalPath ?? file.path
         let newPath = file.path
 
         guard
-            TextPreferences.colorsDiffSyntax,
+            syntaxEnabled,
             DiffSyntax.mayColor(diff, oldPath: oldPath, newPath: newPath)
-        else { return nil }
-
-        var full = diff
-
-        // 显示的补丁不含两侧全文时，另取显示整个文件的补丁
-        if !DiffSyntax.isEntireFile(diff, options: DiffPreferences.options(persistence: persistence)) {
-            let options = DiffOptions(showsEntireFile: true)
-            let threshold = EngineSettings.load(from: persistence).diffWarningKilobytes
-            let result = await fullDiffLoader(options, threshold)
-
-            guard let parsed = result?.diff else {
-                return nil
-            }
-
-            full = parsed
-            entireFile?.store(parsed)
+        else {
+            return .completed(nil)
         }
 
-        // 在当前任务中着色：视图换掉内容、任务取消时，尚未开始的着色直接跳过
-        return await DiffSyntax.make(from: full, oldPath: oldPath, newPath: newPath)
+        // 显示的补丁已包含两侧全文时直接着色，不发起额外读取。
+        if DiffSyntax.isEntireFile(diff, options: diffOptions) {
+            let highlighted = await DiffSyntax.make(from: diff, oldPath: oldPath, newPath: newPath)
+            return Task.isCancelled ? .failed : .completed(highlighted)
+        }
+
+        // 常规单文件非二进制、非组合、非子模块 / 符号链接 Diff 优先走双侧 Blob 快路径。
+        if let blobSyntaxLoader, let objectIDs = Self.regularBlobObjectIDs(in: diff) {
+            let warningBytes = max(0, min(warningKilobytes, Int.max / 1000)) * 1000
+
+            guard warningBytes > 0 else {
+                return .completed(nil)
+            }
+
+            do {
+                let highlighted = try await blobSyntaxLoader(
+                    objectIDs.old,
+                    oldPath,
+                    objectIDs.new,
+                    newPath,
+                    warningBytes
+                )
+
+                return Task.isCancelled ? .failed : .completed(highlighted)
+            } catch {
+                return .failed
+            }
+        }
+
+        // 组合 Diff、类型变更、子模块、符号链接或测试自定义整文件加载器自动回退 `fullDiffLoader`。
+        let options = DiffOptions(showsEntireFile: true)
+        let result = await fullDiffLoader(options, warningKilobytes)
+
+        guard !Task.isCancelled, let result else {
+            return .failed
+        }
+
+        // 超过大 Diff 阈值而未返回补丁属于确定的完成态，按纯文本显示并允许入缓存。
+        guard let parsed = result.diff else {
+            return .completed(nil)
+        }
+
+        entireFile?.store(parsed)
+
+        let highlighted = await DiffSyntax.make(from: parsed, oldPath: oldPath, newPath: newPath)
+        return Task.isCancelled ? .failed : .completed(highlighted)
     }
 
     /// 显示整个文件的补丁，两栏展开折叠段时从中取未改动的行。
@@ -113,28 +244,13 @@ struct CommitFileDiffSource: Sendable {
 ///
 /// 字体、颜色、Tab 宽度、不可见字符、语法着色与行内高亮都与工作区的 Diff 相同；提交详情、储藏详情与文件历史共用。
 struct ReadOnlyFileDiffView: View {
-    /// 唯一决定只读着色输入的提交、路径、补丁与设置。
-    private struct SyntaxKey: Equatable {
-        /// 取补丁与全文的目标提交。
-        let commit: String
+    /// 驱动只读渲染准备与视图模式增量补齐的任务键。
+    private struct TaskKey: Hashable {
+        /// 决定缓存命中的 O(1) 渲染键。
+        let rendering: ReadOnlyDiffCache.RenderingKey
 
-        /// 两个版本比较时的基准提交。
-        let base: String?
-
-        /// 重命名两侧分别用各自的文件名识别语言。
-        let file: CommitFileChange
-
-        /// 取全文使用的合并视图模式。
-        let mergeMode: MergeDiffMode
-
-        /// 显示的补丁，内容相异的同长度补丁必须分别着色。
-        let diff: RepositoryDiff?
-
-        /// 两个着色开关合成后的有效状态。
-        let enabled: Bool
-
-        /// 额外读取全文所用的大 Diff 阈值。
-        let warningKilobytes: Int
+        /// 当前单栏或两栏视图模式。
+        let mode: DiffViewMode
     }
 
     /// 已读取的补丁与字节数。
@@ -166,6 +282,10 @@ struct ReadOnlyFileDiffView: View {
     @Environment(\.appSettings)
     private var appSettings
 
+    /// 当前仓库会话共享的只读 Diff 缓存；独立测试未注入时为 `nil`，自动退回局部状态。
+    @Environment(\.readOnlyDiffCache)
+    private var readOnlyDiffCache
+
     /// 一个制表符占的空格数。
     @AppStorage(TextPreferences.tabWidthKey)
     private var tabWidth = TextPreferences.defaultTabWidth
@@ -186,11 +306,11 @@ struct ReadOnlyFileDiffView: View {
     @AppStorage(DiffViewMode.preferenceKey)
     private var viewMode = DiffViewMode.unified
 
-    /// 已为当前补丁准备好的语法与行内高亮，按任务身份读取。
+    /// 局部缓存的渲染结果：供未注入环境缓存的独立测试、超大跳过条目或失败兜底使用。
     @State
-    private var prepared: (key: SyntaxKey, content: DiffRendering)?
+    private var prepared: (key: ReadOnlyDiffCache.RenderingKey, content: DiffRendering, cacheable: Bool)?
 
-    /// 补丁较长时只排版可见的行。
+    /// 补丁较长时只排版可见的行；命中会话缓存时首帧同步直出，不回退加载占位。
     var body: some View {
         let style = TextStyle(
             theme: TextTheme.current(dark: colorScheme == .dark, in: themes),
@@ -198,8 +318,14 @@ struct ReadOnlyFileDiffView: View {
             showsInvisibles: showsInvisibles
         )
 
-        let key = syntaxKey
-        let rendering = prepared?.key == key ? prepared?.content : nil
+        let key = renderingKey
+
+        // 视图偏好在这里读出：各块的内容是 `ForEach` 取用元素时才执行的闭包，
+        // 只在闭包里读的话，SwiftUI 不把它记成本视图的依赖，偏好变了各块可能不跟着换
+        let mode = viewMode
+        let cached = readOnlyDiffCache?.rendering(for: key)
+        let local = prepared?.key == key ? prepared?.content : nil
+        let rendering = Self.preferredRendering(cached: cached, local: local, mode: mode)
 
         // 改由图片对照展示的 Git LFS 图片不展开文本块，也不需要等待语法着色。
         let path = source.file.path
@@ -207,81 +333,199 @@ struct ReadOnlyFileDiffView: View {
             !$0.hunks.isEmpty && !ImageDiffView.isImage($0, path: path)
         } ?? false
 
-        // 视图偏好在这里读出：各块的内容是 `ForEach` 取用元素时才执行的闭包，
-        // 只在闭包里读的话，SwiftUI 不把它记成本视图的依赖，偏好变了各块可能不跟着换
-        let mode = viewMode
-
-        LazyVStack(
-            alignment: .leading,
-            spacing: 0,
-            pinnedViews: presentation == .standalone ? [.sectionHeaders] : []
-        ) {
-            if result.onlyWhitespaceChanges {
-                DiffNotice(key: "diff.onlyWhitespace")
+        // 独立单文件模式保留惰性栈与吸顶块头；变更集内嵌模式使用普通纵向栈，使外层 AppKit 容器测得完整确定高度。
+        diffContainer(style: style, key: key, mode: mode, hasHunks: hasHunks, rendering: rendering)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(style.color("background"))
+            .task(id: TaskKey(rendering: key, mode: mode)) {
+                await prepareRendering(for: key, mode: mode, hasHunks: hasHunks)
             }
+    }
 
-            if let diff = result.diff {
-                // 文件头和图片可直接显示，文本补丁等着色完成再第一次排版。
-                if key.enabled, hasHunks, rendering == nil {
-                    LoadingStateView()
-                        .frame(height: 48)
-                } else {
-                    ForEach(
-                        DiffSegment.all(
-                            in: diff,
-                            viewMode: mode,
-                            omitsHunks: { ImageDiffView.isImage($0, path: path) }
-                        )
-                    ) { segment in
-                        segmentView(segment, style: style, rendering: rendering)
-                    }
-                }
-            } else {
-                EmptyStateView(
-                    title: AppLocalization.text("working.largeDiff"),
-                    message: "",
-                    symbol: nil,
-                    fitsContent: true
-                ) {
-                    EmptyStateButton(AppLocalization.text("working.showDiff"), action: showLarge)
-                }
-            }
+    /// 完整覆盖提交、路径、补丁内容摘要与生效设置的 O(1) 渲染缓存键；
+    /// 主题、Tab 宽度与不可见字符不包含在内，切换时缓存继续命中并立即按新样式重绘。
+    private var renderingKey: ReadOnlyDiffCache.RenderingKey {
+        ReadOnlyDiffCache.RenderingKey(
+            commit: source.commit,
+            base: source.base,
+            path: source.file.path,
+            originalPath: source.file.originalPath,
+            mergeMode: source.mergeMode,
+            patchDigest: result.contentDigest,
+            syntaxEnabled: colorsSyntax && colorsDiffSyntax,
+            warningKilobytes: appSettings.diffWarningKilobytes,
+            ignoresWhitespace: appSettings.diffIgnoresWhitespace,
+            showsEntireFile: appSettings.current.diffOptions.showsEntireFile
+        )
+    }
+
+    /// 在会话缓存与局部状态中选取当前帧最完整的渲染结果。
+    private static func preferredRendering(
+        cached: DiffRendering?,
+        local: DiffRendering?,
+        mode: DiffViewMode
+    ) -> DiffRendering? {
+        if let cached, cached.hasDetails(for: mode) {
+            return cached
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(style.color("background"))
-        .task(id: key) {
-            guard hasHunks, let diff = key.diff, prepared?.key != key else { return }
 
-            // 换提交、文件或设置时取消旧任务，不能把旧的语法与行内范围套到新行上。
-            let entireFile = DiffEntireFile { await source.entireFileDiff() }
+        if let local, local.hasDetails(for: mode) {
+            return local
+        }
 
-            let content = await DiffRendering(diff: diff, entireFile: entireFile) {
-                key.enabled
-                    ? await source.syntax(
-                        for: diff,
-                        entireFile: entireFile,
-                        persistence: appSettings.persistence
-                    )
-                    : nil
+        return cached ?? local
+    }
+}
+
+// MARK: - Private Rendering
+
+extension ReadOnlyFileDiffView {
+    /// 按呈现模式选择独立吸顶惰性栈或变更集内嵌确定高度纵向栈。
+    @ViewBuilder
+    private func diffContainer(
+        style: TextStyle,
+        key: ReadOnlyDiffCache.RenderingKey,
+        mode: DiffViewMode,
+        hasHunks: Bool,
+        rendering: DiffRendering?
+    ) -> some View {
+        if presentation == .standalone {
+            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                diffBody(style: style, key: key, mode: mode, hasHunks: hasHunks, rendering: rendering)
             }
-
-            guard !Task.isCancelled else { return }
-
-            prepared = (key, content)
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                diffBody(style: style, key: key, mode: mode, hasHunks: hasHunks, rendering: rendering)
+            }
         }
     }
 
-    /// 只有当前身份的结果可以显示，旧任务完成与否不影响新补丁的首帧。
-    private var syntaxKey: SyntaxKey {
-        SyntaxKey(
-            commit: source.commit,
-            base: source.base,
-            file: source.file,
-            mergeMode: source.mergeMode,
-            diff: result.diff,
-            enabled: colorsSyntax && colorsDiffSyntax,
-            warningKilobytes: appSettings.diffWarningKilobytes
-        )
+    /// 补丁正文、仅空白提示、加载占位与大 Diff 放行入口的共用主体。
+    @ViewBuilder
+    private func diffBody(
+        style: TextStyle,
+        key: ReadOnlyDiffCache.RenderingKey,
+        mode: DiffViewMode,
+        hasHunks: Bool,
+        rendering: DiffRendering?
+    ) -> some View {
+        if result.onlyWhitespaceChanges {
+            DiffNotice(key: "diff.onlyWhitespace")
+        }
+
+        if let diff = result.diff {
+            // 文件头和图片可直接显示，文本补丁在未命中缓存时等着色完成再第一次排版。
+            if key.syntaxEnabled, hasHunks, rendering == nil {
+                LoadingStateView()
+                    .frame(height: 48)
+            } else {
+                ForEach(
+                    DiffSegment.all(
+                        in: diff,
+                        viewMode: mode,
+                        omitsHunks: { ImageDiffView.isImage($0, path: source.file.path) }
+                    )
+                ) { segment in
+                    segmentView(segment, style: style, rendering: rendering)
+                }
+            }
+        } else {
+            EmptyStateView(
+                title: AppLocalization.text("working.largeDiff"),
+                message: "",
+                symbol: nil,
+                fitsContent: true
+            ) {
+                EmptyStateButton(AppLocalization.text("working.showDiff"), action: showLarge)
+            }
+        }
+    }
+
+    /// 准备或增量补齐当前渲染结果；完整命中缓存时直接短路，失败或取消绝不写入会话缓存。
+    private func prepareRendering(
+        for key: ReadOnlyDiffCache.RenderingKey,
+        mode: DiffViewMode,
+        hasHunks: Bool
+    ) async {
+        guard hasHunks, let diff = result.diff else {
+            return
+        }
+
+        let cached = readOnlyDiffCache?.rendering(for: key)
+        let localEntry = prepared?.key == key ? prepared : nil
+
+        if let cached, cached.hasDetails(for: mode) {
+            // 将命中缓存的渲染结果同步保留至当前挂载视图的局部状态，避免在屏期间被 LRU 驱逐后重绘退回加载占位。
+            if
+                localEntry == nil
+                || !(localEntry?.content.hasDetails(for: mode) ?? false)
+                || localEntry?.cacheable != true
+            {
+                prepared = (key, cached, true)
+            }
+
+            return
+        }
+
+        // 仅缺另一视图模式明细时，复用已有语法与全文来源做增量补齐并覆盖写回同一键。
+        if let existing = cached ?? localEntry?.content {
+            guard !existing.hasDetails(for: mode) else {
+                return
+            }
+
+            let upgraded = await existing.ensuringDetails(for: mode, diff: diff)
+
+            guard !Task.isCancelled else {
+                return
+            }
+
+            let cacheable = cached != nil || (localEntry?.cacheable ?? false)
+
+            if cacheable {
+                readOnlyDiffCache?.storeRendering(upgraded, for: key)
+            }
+
+            prepared = (key, upgraded, cacheable)
+            return
+        }
+
+        // 换提交、文件或设置时取消旧任务，不能把旧的语法与行内范围套到新行上。
+        let entireFile = source.entireFile(for: diff)
+        var syntaxOutcome = CommitFileDiffSource.SyntaxLoadResult.completed(nil)
+
+        var diffOptions = appSettings.current.diffOptions
+        diffOptions.ignoresWhitespace = key.ignoresWhitespace
+        diffOptions.showsEntireFile = key.showsEntireFile
+
+        let content = await DiffRendering(diff: diff, viewMode: mode, entireFile: entireFile) {
+            let outcome = await source.loadSyntax(
+                for: diff,
+                diffOptions: diffOptions,
+                syntaxEnabled: key.syntaxEnabled,
+                warningKilobytes: key.warningKilobytes,
+                entireFile: entireFile
+            )
+
+            syntaxOutcome = outcome
+
+            if case .completed(let syntax) = outcome {
+                return syntax
+            }
+
+            return nil
+        }
+
+        guard !Task.isCancelled else {
+            return
+        }
+
+        let cacheable = syntaxOutcome != .failed
+
+        if cacheable {
+            readOnlyDiffCache?.storeRendering(content, for: key)
+        }
+
+        prepared = (key, content, cacheable)
     }
 
     /// 一个元素：文件段的补丁头、图片对照或二进制提示，只读的块，或两栏视图里一个文件的整块。
@@ -323,7 +567,7 @@ struct ReadOnlyFileDiffView: View {
                 hunk: hunk,
                 style: style,
                 syntax: rendering?.syntax,
-                highlights: rendering?.highlights[segment.id] ?? [:],
+                highlights: rendering?.highlights(for: segment.id) ?? [:],
                 staged: false,
                 enabled: false,
                 readOnly: true,

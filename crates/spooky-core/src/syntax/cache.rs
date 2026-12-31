@@ -4,10 +4,10 @@ use std::collections::VecDeque;
 use std::hash::Hash;
 
 /// 缓存最多保留的指纹条目数。
-const MAX_CACHE_ENTRIES: usize = 32;
+const MAX_CACHE_ENTRIES: usize = 256;
 
-/// 缓存允许占用的最大总字节数（16 MiB）。
-const MAX_CACHE_BYTES: usize = 16 * 1024 * 1024;
+/// 缓存允许占用的最大总字节数（32 MiB）。
+const MAX_CACHE_BYTES: usize = 32 * 1024 * 1024;
 
 /// 具备条目数与总字节数双重上限的 LRU 缓存。
 pub(crate) struct BoundedLruCache<K, V> {
